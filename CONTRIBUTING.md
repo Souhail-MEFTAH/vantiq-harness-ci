@@ -1,0 +1,102 @@
+# Contributing to Vantiq Harness
+
+Three kinds of contribution are worth the most, in this order:
+
+1. **A false positive.** A finding the harness reported on code that works. A
+   rule that cries wolf trains people to ignore the tool, so this is a bug of the
+   first rank. Open an issue with the finding, the code, and evidence that the
+   code works, such as it running.
+2. **A learning.** Something the platform does that cost you time, with the
+   evidence attached. See [Adding a learning](#adding-a-learning).
+3. **A rule.** A check for a learning that can be detected statically. See
+   [Adding a rule](#adding-a-rule).
+
+## Development
+
+Python 3.9 or later. The harness uses the standard library only, and so must
+everything under `vantiq_harness/`, because that is what a project's vendored
+copy runs.
+
+```bash
+python vq.py selftest
+```
+
+That runs every assertion the harness carries and is what CI runs first, on
+Linux, macOS and Windows, on every supported Python version. The maintainer
+tools and repository-wide checks are pytest tests; CI runs them, and so can you:
+
+```bash
+python -m pip install pytest
+python -m pytest
+```
+
+| Path | What it is |
+|---|---|
+| `vq.py` | The entry point. It puts only the `vantiq_harness` package on the import path, so a vendored copy cannot shadow a project's own modules. |
+| `vantiq_harness/` | Everything that ships into a project: the checks, the hooks, the client, and the self-test. |
+| `maintainers/` | Tools for people working on the harness: `notes_index.py` regenerates `NOTES.md`, and `mine_sessions.py` drafts learnings from a Claude Code history. Neither ships into a project. |
+| `tests/` | pytest: every self-test group, plus the maintainer tools and repository-wide checks. |
+| `learnings/` | The recorded platform behaviours, one file per source. |
+
+`NOTES.md` is generated. Never edit it by hand:
+
+```bash
+python maintainers/notes_index.py
+```
+
+CI fails if it is out of date.
+
+## Adding a learning
+
+Run the prompt in [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) over your own
+Claude Code history, then open a pull request adding the file it produces to
+`learnings/`. Your entries appear in `NOTES.md` as untriaged once it is
+regenerated, which is the honest default: most learnings are not checkable.
+
+Before you open the pull request, check two things:
+
+- **Every entry carries evidence**: the platform's error text, or the failing
+  code beside the fixed code. An entry its author could not point at is marked
+  `unverified`, and that is fine; one that pretends otherwise is not.
+- **It contains nothing private.** No customer names, no namespace names, no
+  hostnames other than public Vantiq ones, and no credentials. The scrubber in
+  `maintainers/mine_sessions.py` catches credentials and cannot recognise a
+  customer, so a reviewer re-reads every entry before merging. CI also scans the
+  whole repository for credential-shaped strings.
+
+## Adding a rule
+
+1. **Start from a recorded learning**, and cite its id in the rule: every
+   `Finding` carries a `note=`, and the self-test fails for a rule that came from
+   a learning and does not cite one.
+2. **Write the docstring as the incident**: what failed, the error text, why it
+   was hard to find. A guard whose reason is not written down gets deleted the
+   first time it is inconvenient.
+3. **Add self-test cases both ways**: one where the rule must fire, and the
+   near-miss where it must stay quiet. The suite fails if any *other* rule fires
+   on your cases, too.
+4. **Sweep it against code you did not write** before you commit it. An entry is
+   one developer's afternoon; the sweep is everyone else's. Several learnings
+   have been disproved at this step. When one is, record the disproof in
+   `vantiq_harness/lint.py` beside where the rule would have been, so nobody
+   adds it back.
+5. **Prove it can fire.** Reintroduce the defect the rule exists for and confirm
+   a test fails. A check that has never fired proves nothing.
+
+## Pull requests
+
+- `python vq.py selftest` passes, and so does `python -m pytest`.
+- `NOTES.md` is regenerated if anything in `learnings/` or the coverage map
+  changed.
+- New behaviour has tests that fail without it.
+- No credential, customer name or namespace name anywhere in the diff.
+
+## License
+
+Contributions are accepted under the Apache License, Version 2.0, the license of
+this repository (see section 5 of [`LICENSE`](LICENSE)). By opening a pull
+request you agree that your contribution is licensed that way.
+
+## Code of conduct
+
+This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).

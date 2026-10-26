@@ -1,0 +1,91 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased] - first Vantiq release
+
+The harness moves from a field-notes repository to an official Vantiq
+distribution.
+
+### Added
+
+- **Install truth.** `vq.py asset` lints a reusable asset - an assembly in
+  export form - for what fails at install or configuration time, in a namespace
+  the author cannot look inside: an MCP server inside an assembly, a Secret
+  mapped straight at a source credential, generated resources listed by hand,
+  missing `healthCheck`, and more. Needs no connection, so it runs in CI.
+- Three lint rules for traps that compile clean and fail at runtime on 1.45:
+  unqualified system resource names inside a package, `null` fields written into
+  an MCP server definition, and nested private procedure calls.
+- The 1.45 learnings (`AR-`), and the demo-series learnings (`SC-`, `DF-`) that
+  until now were cited but not published. Every id `NOTES.md` lists now resolves
+  to an entry in `learnings/`.
+- Tests for `push`, the one command that writes, which had none; tests for the
+  maintainer tools; CI on Linux, macOS and Windows across every supported Python
+  version, plus a repository-wide credential scan and a check that `NOTES.md` is
+  current.
+- `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request
+  templates, `.editorconfig`, and `vq.py --version`.
+
+### Changed
+
+- **License:** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file. Every
+  copy the harness makes carries both.
+- **Layout:** the modules live in the `vantiq_harness` package, and a vendored
+  copy exposes only that one importable name. The flat layout put twelve generic
+  module names - `client.py`, `lint.py`, `hooks.py` - on a project's import path.
+  `init` removes what an older flat copy left behind, and recognises hooks it
+  installed in the old form, so an upgrade replaces them instead of running both.
+- The installed hooks run as `vq.py hook post-tool-use|stop`.
+- Supported Python is 3.9 and later, which is what CI tests. The documentation
+  previously claimed 3.6, which nothing tested.
+- `rule-topic-package` is narrowed by the 1.45 evidence. A packaged rule binding
+  `/topics/<name>` binds `/<package>/<name>`, which is correct when the tree
+  publishes there or names that path for consumers. A dotted topic
+  (`/topics/io.vantiq/...`), a service event and a source's events are never
+  moved. Each of those flagged a working, shipped asset before.
+- `ruff` enforces its standard rule set in CI, not errors only.
+- Maintainer tools moved to `maintainers/`; `NOTES.md` is generated from
+  `learnings/` alone.
+- `NOTES.md` gains a **Corrections** section for the four entries whose titles
+  claim more than the evidence bore out, and a **Recorded more than once**
+  section grouping the findings that several sources reached independently.
+  DM-03 was listed as an untriaged learning although the harness had recorded
+  its disproof.
+
+### Fixed
+
+- `push` counted a rejected token (401, 403) as proof that a service assembled.
+- `push` counted a missing procedure as proof that a service assembled: Vantiq
+  answers not-found with HTTP 400, and only 404 was treated as not-found.
+- `push` printed a refused interface rebuild and still exited 0.
+- `push` crashed with a traceback when the project had no `src/procedures`.
+- The command line reported any `TypeError` raised inside a command - a bug - as
+  "wrong arguments".
+- One self-test group that raised aborted the whole run, hiding every result
+  after it.
+- `mine_sessions.py` redacted Vantiq tokens in the URL-safe base64 alphabet only,
+  and passed a standard-alphabet token through.
+- `where-method-call` reported an assignment to a variable named `where` as a
+  method call inside a WHERE clause.
+- `vq.py package` into the directory the harness runs from deleted its own
+  package before copying it.
+- `vq.py ui` skipped every file whose name contained `min.` - `admin.html`,
+  `terminal.js` - meaning to skip minified bundles.
+- The console linter's `source-token` rule recognised tokens in the URL-safe
+  base64 alphabet only. The token shape is now defined once, in
+  `vantiq_harness/credentials.py`, for it and the contributor scrubber.
+- `push`'s drift gate told users to re-run with `allow_drift=True`, which the
+  command line could not pass. It is now `--allow-drift`.
+- `rule-topic-package` and `unimported-topic` matched the `package` line
+  case-sensitively, so they never fired on exported trees, where the line is
+  `PACKAGE`.
+
+### Security
+
+- `SECURITY.md` states what the harness does with the credential it uses. The
+  self-test checks that the hooks only issue GETs, never block a session on
+  their own failure, and never print the token - and now also that they never
+  write it to their session state.

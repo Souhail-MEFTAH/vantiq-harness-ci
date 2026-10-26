@@ -1,0 +1,4 @@
+# Contact links (EXTRACT-LEARNINGS.md for a learning, SECURITY.md for a
+# vulnerability) need absolute URLs, so they are added once the repository's
+# final location is known. Until then a blank issue stays available.
+blank_issues_enabled: true

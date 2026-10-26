@@ -1,12 +1,13 @@
 # Extracting what you learned building on Vantiq
 
-Every one of us has a year of Claude Code sessions on disk that recorded platform
-behaviour nobody wrote down. This is how we get it out and pool it.
+If you build on Vantiq with Claude Code, your session history has recorded
+platform behaviour nobody wrote down. This is how to get it out and contribute
+it, so it becomes a recorded learning and, where it can be checked, a rule.
 
 ## Before you start
 
 ```bash
-python mine_sessions.py --out candidates.md
+python maintainers/mine_sessions.py --out candidates.md
 ```
 
 Run this first, from the folder you cloned this repository into. It walks your
@@ -23,13 +24,14 @@ file to `learnings/`. It is merged into `NOTES.md`, which is where the lint rule
 come from, so an entry you get right becomes a check that saves the next person
 the same afternoon.
 
-**This repository is public.** Name the file by your initials, the way the ids
-inside it already are (`VANTIQ-LEARNINGS-AB.md`), and treat section 4 of the
+**This repository is public.** Name the file by a two-letter prefix, the way the
+ids inside it already are (`VANTIQ-LEARNINGS-AB.md`), and treat section 4 of the
 prompt as the publishing bar it is. A reviewer re-reads every entry for customer,
 namespace and credential leakage before merging, and will send a file back
 rather than scrub it for you. Do not edit `NOTES.md` in your pull request; it is
-regenerated on merge. Contributions are accepted under the repository's MIT
-license, so opening the pull request is agreeing to that.
+regenerated on merge. Contributions are accepted under the repository's
+Apache-2.0 license, so opening the pull request is agreeing to that; see
+`CONTRIBUTING.md`.
 
 Re-run every month or two with `--since <date>`.
 
@@ -37,8 +39,8 @@ Re-run every month or two with `--since <date>`.
 
 ```
 You are auditing my Claude Code history to recover what I learned building on the
-Vantiq platform, so it can be pooled with the rest of the professional services
-team. The deliverable is one file: VANTIQ-LEARNINGS-<initials>.md.
+Vantiq platform, so it can be pooled with what other Vantiq developers have
+learned. The deliverable is one file: VANTIQ-LEARNINGS-<initials>.md.
 
 
 ## 1. The material
@@ -52,7 +54,7 @@ has two sections and they are not equally valuable:
   - **Marker records.** A few hundred. Assistant messages where a platform noun
     appeared near a failure. Mostly chaff. Skim, do not study.
 
-If `candidates.md` is not there, run `python mine_sessions.py` first. Do not go
+If `candidates.md` is not there, run `python maintainers/mine_sessions.py` first. Do not go
 at the raw transcripts by hand: they nest three levels deeper than you expect,
 most of them are subagent transcripts with no human in them, and 96% of the
 records marked "user" are tool output rather than anything a person said.
