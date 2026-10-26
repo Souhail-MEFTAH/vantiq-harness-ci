@@ -14,6 +14,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "maintainers"))
 
+import claims_audit  # noqa: E402
 import mine_sessions  # noqa: E402
 import notes_index  # noqa: E402
 
@@ -70,6 +71,13 @@ def test_corrections_and_groups_name_real_entries():
     disproved = [k for k, (where, _w) in notes_index.POOLED_COVERAGE.items()
                  if where == "disproved"]
     assert set(disproved) <= corrected, sorted(set(disproved) - corrected)
+
+
+def test_the_claims_audit_lists_every_learning_exactly_once():
+    ids = [r[1] for r in notes_index.collect_pooled()]
+    text = claims_audit.render(claims_audit.audit())
+    listed = re.findall(r"(?m)^\| ([A-Z]{2}-[A-Z]?\d{2}) \|", text)
+    assert sorted(listed) == sorted(ids)
 
 
 def test_notes_md_is_regenerated():

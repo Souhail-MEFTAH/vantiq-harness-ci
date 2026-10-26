@@ -28,6 +28,9 @@ distribution.
   current.
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request
   templates, `.editorconfig`, and `vq.py --version`.
+- `maintainers/claims_audit.py`: every learning with its evidence status, the
+  versions it names, whether it reports a platform defect, what enforces it and
+  who else saw it, ordered for an engineering review.
 
 ### Changed
 

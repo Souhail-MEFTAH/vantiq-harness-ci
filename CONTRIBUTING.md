@@ -34,7 +34,7 @@ python -m pytest
 |---|---|
 | `vq.py` | The entry point. It puts only the `vantiq_harness` package on the import path, so a vendored copy cannot shadow a project's own modules. |
 | `vantiq_harness/` | Everything that ships into a project: the checks, the hooks, the client, and the self-test. |
-| `maintainers/` | Tools for people working on the harness: `notes_index.py` regenerates `NOTES.md`, and `mine_sessions.py` drafts learnings from a Claude Code history. Neither ships into a project. |
+| `maintainers/` | Tools for people working on the harness: `notes_index.py` regenerates `NOTES.md`, `mine_sessions.py` drafts learnings from a Claude Code history, and `claims_audit.py` writes a review of every learning's evidence. None of them ships into a project. |
 | `tests/` | pytest: every self-test group, plus the maintainer tools and repository-wide checks. |
 | `learnings/` | The recorded platform behaviours, one file per source. |
 
