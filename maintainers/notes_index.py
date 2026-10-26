@@ -23,7 +23,8 @@ import os
 import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UP = os.path.dirname(HERE)
+REPO = os.path.dirname(HERE)          # this file lives in <repo>/maintainers
+UP = os.path.dirname(REPO)
 
 # Where the demo series might sit relative to this file. The harness used to
 # live INSIDE the demo series, so `..` was enough; it now also gets copied into
@@ -31,7 +32,7 @@ UP = os.path.dirname(HERE)
 # notes_index refuse with "none of the source documents are present" when the
 # documents were one directory over. Resolution is by search, and an
 # unresolvable source is simply skipped.
-ROOT_CANDIDATES = [UP, os.path.join(UP, "Flagship Demo Series"), HERE]
+ROOT_CANDIDATES = [UP, os.path.join(UP, "Flagship Demo Series"), REPO]
 
 
 def _find(*parts):
@@ -129,7 +130,7 @@ COVERAGE = {
 #
 # Keyed by entry id, because the entries have one and a substring match on a
 # title is how you cover the wrong thing.
-POOLED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "learnings")
+POOLED_DIR = os.path.join(REPO, "learnings")
 
 POOLED_COVERAGE = {
     # --- assetcheck: the 1.45 asset-reusability corpus ----------------------
@@ -454,7 +455,7 @@ def build():
         out.append("- %s %s\n" % (ident, cell(title, 110, False)))
 
     text = "".join(out)
-    io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "NOTES.md"),
+    io.open(os.path.join(REPO, "NOTES.md"),
             "w", encoding="utf-8", newline="\n").write(text)
     return (len(rows) + len(pooled), len(enforced) + len(p_enforced),
             len(convention) + len(p_convention), len(uncovered) + len(p_uncovered))

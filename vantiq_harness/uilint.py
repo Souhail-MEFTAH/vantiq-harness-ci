@@ -12,8 +12,8 @@ console renders something plausible while being wrong, so the failure reads as
 """
 import re
 
-from source import line_of, line_text
-from lint import Finding
+from .source import line_of, line_text
+from .lint import Finding
 
 TOKEN_SHAPE = re.compile(r"(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{43}=(?![A-Za-z0-9_\-=])")
 

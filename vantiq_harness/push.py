@@ -30,9 +30,9 @@ import re
 import sys
 import urllib.parse
 
-from client import Client, VantiqError, describe_connection
-from lint import SIG, check_tree
-from source import blank
+from .client import Client, VantiqError, describe_connection
+from .lint import SIG, check_tree
+from .source import blank
 
 INDENT = "  "
 

@@ -25,7 +25,8 @@ A failure of the hook itself - no connection, a rejected token, a timeout, a
 bug - never blocks Claude. It is reported once per session as something that
 could not be verified, which is the truth, and the session carries on.
 
-Installed by `vq.py init` into the project's .claude/settings.local.json.
+Installed by `vq.py init` into the project's .claude/settings.local.json, as
+`<python> tools/vharness/vq.py hook post-tool-use|stop`.
 Disable without editing anything: set VQ_HOOKS=off.
 """
 import io
@@ -38,14 +39,10 @@ import tempfile
 import time
 import urllib.parse
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
-
-from client import (Client, VantiqError, describe_connection,  # noqa: E402
+from .client import (Client, VantiqError, describe_connection,
                     find_connection, find_connection_named, is_not_found,
                     vantiq_connection_names)
-from lint import check_text  # noqa: E402
+from .lint import check_text
 
 # VIA exposes generic tools rather than one per resource. Of 461 local
 # sessions, every VAIL write went through one of these four, with the resource
@@ -445,8 +442,16 @@ def matcher(names=None):
 
 
 def _is_ours(hook):
-    return any(str(a).replace("\\", "/").endswith("vharness/hooks.py")
-               for a in (hook.get("args") or []))
+    """True for an entry this harness installed, in either form it has used.
+
+    Current: `<python> .../tools/vharness/vq.py hook <mode>`. Before the package
+    layout: `<python> .../tools/vharness/hooks.py <mode>`. Recognising both is
+    what lets an upgrade REPLACE the old entries instead of running two sets.
+    """
+    args = [str(a).replace("\\", "/") for a in (hook.get("args") or [])]
+    if any(a.endswith("vharness/hooks.py") for a in args):
+        return True
+    return len(args) >= 2 and args[0].endswith("vharness/vq.py") and args[1] == "hook"
 
 
 def install(project, remove=False, python=None, names=None):
@@ -487,17 +492,17 @@ def install(project, remove=False, python=None, names=None):
 
     if not remove:
         py = (python or sys.executable).replace("\\", "/")
-        script = os.path.join(project, "tools", "vharness", "hooks.py").replace("\\", "/")
+        script = os.path.join(project, "tools", "vharness", "vq.py").replace("\\", "/")
         if names is None:
             names = vantiq_connection_names(project)
         hooks["PostToolUse"].append({
             "matcher": matcher(names),
             "hooks": [{"type": "command", "command": py,
-                       "args": [script, "post-tool-use"], "timeout": 30,
+                       "args": [script, "hook", "post-tool-use"], "timeout": 30,
                        "statusMessage": "vantiq-harness: reading back the VIA write"}]})
         hooks["Stop"].append({
             "hooks": [{"type": "command", "command": py,
-                       "args": [script, "stop"], "timeout": 120,
+                       "args": [script, "hook", "stop"], "timeout": 120,
                        "statusMessage": "vantiq-harness: checking this session's VIA "
                                         "writes compile"}]})
 
@@ -526,7 +531,7 @@ def main(argv):
     mode = argv[1] if len(argv) > 1 else ""
     handler = {"post-tool-use": post_tool_use, "stop": stop}.get(mode)
     if handler is None:
-        sys.stderr.write("usage: hooks.py post-tool-use|stop  (reads the hook JSON on stdin)\n")
+        sys.stderr.write("usage: vq.py hook post-tool-use|stop  (reads the hook JSON on stdin)\n")
         return 1
     raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read()
     payload = _json(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)

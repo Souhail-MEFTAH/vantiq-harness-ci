@@ -4,7 +4,7 @@ A linter whose rules are untested is worse than no linter: it reports confidentl
 and gets trusted. Each case below is the real code that cost us something, paired
 with the near-miss that must stay quiet.
 
-Run: python selftest.py
+Run: python vq.py selftest
 """
 import io
 import copy
@@ -13,8 +13,8 @@ import tempfile
 import os
 import sys
 
-from lint import check_text, cross_file
-from source import blank
+from .lint import check_text, cross_file
+from .source import blank
 
 HEAD = "package com.atlas.health\n\nSTATELESS PROCEDURE Svc.thing(): Object\n\n"
 
@@ -826,7 +826,7 @@ def client_cases():
     plausibly and wrongly, so the assertion is that the harness refuses the
     call rather than that it handles the reply.
     """
-    from client import _path_trap, strip_server_fields, is_not_found, _modal
+    from .client import _path_trap, strip_server_fields, is_not_found, _modal
     out = []
 
     # NR-30: the server adds the `system.` prefix itself.
@@ -872,7 +872,7 @@ def client_cases():
                 _modal(["ours", "ours", "inherited", None]) == "ours"))
 
     # NC-11: system.projects has no description, and the failure cascades.
-    from client import body_trap
+    from .client import body_trap
     out.append(("a project created with a description is refused",
                 bool(body_trap("projects", {"name": "P", "description": "x"}))))
     out.append(("a project with no description is allowed",
@@ -890,7 +890,7 @@ def client_cases():
 
 def ops_cases():
     """PS-14, PS-15, PS-16 and NR-38, all on scheduledevents."""
-    from opscheck import scheduled_faults, service_schedule_faults, dead_schedules
+    from .opscheck import scheduled_faults, service_schedule_faults, dead_schedules
     out = []
 
     ok = {"name": "tick", "interval": 5000, "topic": "/demo/eda/simTick"}
@@ -941,7 +941,7 @@ def ops_cases():
 
 def ui_cases():
     """NR-20 and PS-22: the same defect, found separately by two contributors."""
-    from uilint import check_page
+    from .uilint import check_page
     out = []
     subscribing = ('const ws = new WebSocket(u);\n'
                    'ws.send(JSON.stringify({op: "subscribe", '
@@ -974,7 +974,7 @@ def tree_cases():
     """
     import shutil
     import tempfile
-    from lint import check_tree
+    from .lint import check_tree
     root = tempfile.mkdtemp()
     try:
         def w(rel, body):
@@ -1095,7 +1095,7 @@ def connection_cases():
     import json as _json
     import shutil
     import tempfile
-    from client import VantiqError, describe_connection, find_connection
+    from .client import VantiqError, describe_connection, find_connection
     root = tempfile.mkdtemp()
     via = "https://%s/mcp/io.vantiq.via.mcpServer"
 
@@ -1223,8 +1223,8 @@ def hook_cases():
     import re as _re
     import shutil
     import tempfile
-    import hooks
-    from client import VantiqError
+    from . import hooks
+    from .client import VantiqError
 
     root = tempfile.mkdtemp()
     saved_root = hooks.STATE_ROOT
@@ -1421,9 +1421,11 @@ def hook_cases():
         cfg = _json.load(io.open(settings, encoding="utf-8"))
         post = cfg["hooks"]["PostToolUse"]
 
+        # Written independently of hooks._is_ours, which is what is under test.
         def is_ours(h):
-            return any(str(a).replace("\\", "/").endswith("tools/vharness/hooks.py")
-                       for a in (h.get("args") or []))
+            args = [str(a).replace("\\", "/") for a in (h.get("args") or [])]
+            return (len(args) >= 2 and args[0].endswith("tools/vharness/vq.py")
+                    and args[1] == "hook")
         ours = [h for g in post for h in g["hooks"] if is_ours(h)]
         out.append(("install keeps the user's own hooks and settings",
                     cfg["permissions"] == mine["permissions"]
@@ -1433,7 +1435,8 @@ def hook_cases():
                     len(ours) == 1 and len(cfg["hooks"]["Stop"]) == 1))
         out.append(("hooks run in exec form, so no shell parses a path with spaces",
                     len(ours) == 1 and ours[0]["command"] == "C:/Py/python.exe"
-                    and ours[0]["args"][0].endswith("tools/vharness/hooks.py")
+                    and ours[0]["args"][0].endswith("tools/vharness/vq.py")
+                    and ours[0]["args"][1:] == ["hook", "post-tool-use"]
                     and " " in ours[0]["args"][0]))
         ours_groups = [g for g in post if any(is_ours(h) for h in g["hooks"])]
         m = _re.compile(ours_groups[0]["matcher"] if ours_groups else "^$")
@@ -1459,6 +1462,19 @@ def hook_cases():
         except VantiqError:
             refused = io.open(settings, encoding="utf-8").read() == "{ not json"
         out.append(("a malformed settings file is refused and left untouched", refused))
+
+        # An upgrade from the flat layout: its entries named hooks.py directly.
+        # They have to be REPLACED, or the session runs both sets.
+        legacy = {"hooks": {"Stop": [{"hooks": [{
+            "type": "command", "command": "C:/Py/python.exe",
+            "args": [os.path.join(proj, "tools", "vharness", "hooks.py").replace("\\", "/"),
+                     "stop"]}]}]}}
+        io.open(settings, "w", encoding="utf-8").write(_json.dumps(legacy))
+        hooks.install(proj, python="C:/Py/python.exe", names=["vantiq"])
+        cfg = _json.load(io.open(settings, encoding="utf-8"))
+        stops = [h for g in cfg["hooks"]["Stop"] for h in g["hooks"]]
+        out.append(("an upgrade replaces flat-layout hook entries instead of doubling them",
+                    len(stops) == 1 and is_ours(stops[0])))
         return out
     finally:
         hooks.STATE_ROOT = saved_root
@@ -1466,28 +1482,50 @@ def hook_cases():
 
 
 def copy_cases():
-    """Every copy the harness makes carries its LICENSE.
+    """What a copy of the harness contains, and what it must not.
 
-    MIT permits reuse on one condition: the notice travels with all copies or
-    substantial portions. `package` and `install` copy by file extension, and
-    LICENSE has none, so this is exactly the kind of requirement that is met
-    once and then quietly stops being met when someone tidies the copy loop.
+    Apache-2.0 requires LICENSE and NOTICE in every redistribution. The vendored
+    copy must expose exactly one importable name, `vantiq_harness`: the flat
+    layout put twelve generic module names on the project's sys.path. And
+    `package` writes wherever it is told, so it must never delete there.
     """
     import contextlib
     import shutil
+    import subprocess
     import tempfile
-    import vq
+    from . import cli as vq
     root = tempfile.mkdtemp()
     try:
+        pkg = os.path.join(root, "pkg")
+        os.makedirs(pkg)
+        io.open(os.path.join(pkg, "README.md"), "w", encoding="utf-8").write("theirs")
+        io.open(os.path.join(pkg, "client.py"), "w", encoding="utf-8").write("# theirs")
+        proj = os.path.join(root, "proj")
+        vendored = os.path.join(proj, "tools", "vharness")
+        os.makedirs(vendored)
+        # what a flat-layout copy left behind
+        for stale in ("client.py", "lint.py", "hooks.py"):
+            io.open(os.path.join(vendored, stale), "w", encoding="utf-8").write("# old")
         with contextlib.redirect_stdout(io.StringIO()):
-            vq.cmd_package(os.path.join(root, "pkg"))
-            os.makedirs(os.path.join(root, "proj"))
-            vq.cmd_install(os.path.join(root, "proj"))
+            vq.cmd_package(pkg)
+            vq.cmd_install(proj)
+        top = sorted(n for n in os.listdir(vendored) if n.endswith(".py"))
+        run = subprocess.run([sys.executable, os.path.join(vendored, "vq.py"), "--version"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             universal_newlines=True)
         return [
-            ("a `vq.py package` copy carries LICENSE",
-             os.path.exists(os.path.join(root, "pkg", "LICENSE"))),
-            ("a `vq.py install` copy carries LICENSE",
-             os.path.exists(os.path.join(root, "proj", "tools", "vharness", "LICENSE"))),
+            ("a `package` copy carries LICENSE and NOTICE",
+             all(os.path.exists(os.path.join(pkg, f)) for f in ("LICENSE", "NOTICE"))),
+            ("an `install` copy carries LICENSE and NOTICE",
+             all(os.path.exists(os.path.join(vendored, f)) for f in ("LICENSE", "NOTICE"))),
+            ("the vendored copy exposes no generic top-level module (found: %s)"
+             % (", ".join(top) or "none"), top == ["vq.py"]),
+            ("an upgrade removes what a flat-layout copy left behind",
+             not os.path.exists(os.path.join(vendored, "client.py"))),
+            ("`package` never deletes in a directory it does not own",
+             io.open(os.path.join(pkg, "client.py"), encoding="utf-8").read() == "# theirs"),
+            ("the vendored copy runs on its own (%s)" % run.stdout.strip()[:40],
+             run.returncode == 0 and run.stdout.startswith("vantiq-harness ")),
         ]
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -1506,7 +1544,8 @@ def citation_cases():
     """
     import re as _re
     here = os.path.dirname(os.path.abspath(__file__))
-    notes = io.open(os.path.join(here, "NOTES.md"), encoding="utf-8").read()
+    notes = io.open(os.path.join(os.path.dirname(here), "NOTES.md"),
+                    encoding="utf-8").read()
     ids = set(_re.findall(r"(?m)^(?:\| |- )([A-Z]{2}-[A-Z]?\d{2})\b", notes))
     structural = {"duplicate-key", "unquoted-key", "name-mismatch",
                   "no-package", "no-signature"}
@@ -1527,16 +1566,16 @@ def citation_cases():
                 uncited.add(rule)
 
     written = set()
-    for module in ("lint.py", "uilint.py"):
+    for module in ("lint.py", "uilint.py", "assetcheck.py"):
         src = io.open(os.path.join(here, module), encoding="utf-8").read()
-        written |= set(_re.findall(r'"((?:DM|NC|NR|PS|SC|DF)-[A-Z]?\d{2})"', src))
+        written |= set(_re.findall(r'"((?:AR|DM|NC|NR|PS|SC|DF)-[A-Z]?\d{2})"', src))
 
     return [
         ("every note a lint finding prints is an id in NOTES.md",
          printed and printed <= ids),
         ("every rule from a recorded learning cites it (uncited: %s)"
          % (", ".join(sorted(uncited)) or "none"), not uncited),
-        ("every id written into lint.py and uilint.py exists in NOTES.md "
+        ("every id written into lint.py, uilint.py and assetcheck.py exists in NOTES.md "
          "(missing: %s)" % (", ".join(sorted(written - ids)) or "none"),
          written <= ids),
     ]
@@ -1554,7 +1593,7 @@ def asset_cases():
     unvisible kind, and healthCheck demanded on every visible service rather
     than one), so the over-fire cases below are not hypothetical.
     """
-    import assetcheck
+    from . import assetcheck
     clean = {
         "name": "com.vantiq.accel.demo.Thing",
         "isAssembly": True,

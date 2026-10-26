@@ -21,7 +21,7 @@ import json
 import sys
 import time
 
-from client import Client, VantiqError
+from .client import Client, VantiqError
 
 
 WARMUPS = 3

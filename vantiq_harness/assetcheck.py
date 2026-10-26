@@ -24,7 +24,7 @@ import json
 import os
 import re
 
-from lint import Finding
+from .lint import Finding
 
 # Only these resource types can be visible. Anything else arrives in the
 # consumer's namespace with `isHidden: true` whatever the assembly asks for

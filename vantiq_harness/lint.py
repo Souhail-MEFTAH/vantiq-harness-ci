@@ -12,7 +12,7 @@ Rules run against a position-preserving view with strings and comments blanked
 import os
 import re
 
-from source import blank, line_of, line_text
+from .source import blank, line_of, line_text
 
 # --- the signature form, in every declaration style seen in the wild ---------
 #
