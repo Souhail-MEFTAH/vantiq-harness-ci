@@ -6,3 +6,10 @@ __pycache__/
 # it cannot recognise a customer. Keep it local, file the finished
 # VANTIQ-LEARNINGS-<you>.md in learnings/ instead.
 candidates.md
+
+# Python and tool caches
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
