@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Static checks on a reusable asset - an assembly - before it is published.
 
 `lint.py` checks whether VAIL compiles and runs. This checks whether an
@@ -24,20 +26,32 @@ import json
 import os
 import re
 
+from .lint import GENERATED as GENERATED_BANNER
 from .lint import Finding
 
 # Only these resource types can be visible. Anything else arrives in the
 # consumer's namespace with `isHidden: true` whatever the assembly asks for
 # (AR-F16, verified on a real install), so listing one is a silent no-op that
 # reads like a promise. Procedures of a visible service are visible already.
+#
+# The asset standards name the kinds in prose ("GenAI Components"), and the
+# first version of this list guessed the path spelling: `genaicomponents`. The
+# standards then recorded, verified, that a GenAI Component is listed as
+# `/system.genaiflows/<component name>`, and the guess had flagged the first two
+# assemblies to make one visible. Spellings not yet seen in a real assembly stay
+# in the list: a wrong
+# one only makes the rule quieter, which is the safe direction.
 VISIBLE_KINDS = ("services", "documents", "types", "llms", "clients",
                  "appcomponents", "clientcomponents", "storagemanagers",
-                 "genaicomponents")
+                 "genaiflows")
 
-# Generated resources. Install regenerates every one of them (AR-A-F4), so
+# Generated resources. Install regenerates every one of them (AR-A04), so
 # listing one ships a stale copy of something the platform is about to rewrite.
+# The IDE's `<Service>.js` documents are matched by name in
+# rule_generated_listed, not here: a pattern for any `.js` document flagged a
+# hand-written viewer and a bundled copy of three.js in the first asset to ship
+# a client.
 GENERATED = (
-    re.compile(r"/documents/.*\.js$", re.I),        # <Service>.js, IDE-added
     re.compile(r"/types/.*\.PartitionedState$"),    # agents' partition state
     re.compile(r"/[^/]*flows?/.*\ba2a_\w+", re.I),  # a2a_dispatchPlan/Skill
 )
@@ -138,6 +152,13 @@ def on_disk_procedures(folder):
         for fn in sorted(names):
             if not fn.endswith(".vail"):
                 continue
+            # A file the exporter marks GENERATED is the platform's - agents'
+            # a2a_* procedures, GenAI bridges - and install regenerates it.
+            # Demanding it in `resources` contradicted generated-listed, which
+            # forbids exactly that.
+            with open(os.path.join(dirpath, fn), encoding="utf-8", errors="replace") as fh:
+                if GENERATED_BANNER.search(fh.read(400)):
+                    continue
             stem = fn[:-5]
             name = stem.replace("_", ".", 1) if "_" in stem else stem
             fqn = (pkg + "." + name) if pkg else name
@@ -383,20 +404,24 @@ def rule_generated_listed(proj, ctx):
     So what is left to flag is the case the flag does not cover: a generated
     resource somebody added BY HAND, which install will overwrite with its own.
     """
+    # The IDE's generated document is named exactly after its service:
+    # `com.vantiq.accel.ai.Models.js` for `com.vantiq.accel.ai.Models`.
+    services = set(ctx["interfaces"])
+    services.update(_ref(e).split("/", 2)[-1] for e in (proj.get("resources") or [])
+                    if _kind(_ref(e)) == "services")
     out = []
     for entry in (proj.get("resources") or []):
         ref = _ref(entry)
         if isinstance(entry, dict) and entry.get("isGenerated"):
             continue
-        for pat in GENERATED:
-            if pat.search(ref):
-                out.append(Finding(
-                    "generated-listed", 0,
-                    "`resources` lists %s by hand, with no `isGenerated: true`; "
-                    "install regenerates it, so the listed copy is overwritten. "
-                    "Entries the IDE adds itself are flagged and are kept" % ref,
-                    ref, note="AR-S03"))
-                break
+        doc = re.match(r"^/documents/(.+)\.js$", ref)
+        if (doc and doc.group(1) in services) or any(p.search(ref) for p in GENERATED):
+            out.append(Finding(
+                "generated-listed", 0,
+                "`resources` lists %s by hand, with no `isGenerated: true`; "
+                "install regenerates it, so the listed copy is overwritten. "
+                "Entries the IDE adds itself are flagged and are kept" % ref,
+                ref, note="AR-S03"))
     return out
 
 

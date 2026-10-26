@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """`python -m vantiq_harness <command>`."""
 import sys
 

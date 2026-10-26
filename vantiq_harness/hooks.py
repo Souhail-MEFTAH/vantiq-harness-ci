@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Claude Code hooks: check what Claude writes through Vantiq VIA, as it writes it.
 
 The doctrine of this harness is that a write reporting success proves nothing.
@@ -66,6 +68,7 @@ STATE_ROOT = None          # tests point this somewhere disposable
 # --------------------------------------------------------------- reading ---
 
 def disabled(env):
+    """True when VQ_HOOKS turns the hooks off: off, 0, false or no."""
     return str(env.get("VQ_HOOKS", "")).strip().lower() in ("off", "0", "false", "no")
 
 
@@ -173,6 +176,9 @@ def read_errors(client, kind, fqn):
 
 
 def describe_errors(errs, limit=5):
+    """Up to `limit` vailErrors as readable lines, with the line and column
+    when the compiler reported one.
+    """
     items = errs if isinstance(errs, list) else [errs]
     out = []
     for e in items[:limit]:
@@ -205,6 +211,11 @@ def client_for(server, project):
 # ----------------------------------------------------------------- state ---
 
 def state_dir(session_id):
+    """This session's state directory, created on first use.
+
+    The session id is reduced to letters, digits, `-` and `_`, so it cannot
+    name a path outside the state root.
+    """
     root = STATE_ROOT or os.path.join(tempfile.gettempdir(), "vharness-hooks")
     safe = re.sub(r"[^A-Za-z0-9_-]", "", session_id or "")[:80] or "no-session"
     path = os.path.join(root, safe)
@@ -223,6 +234,9 @@ def record_write(session_id, entry):
 
 
 def written(session_id):
+    """Every write this session recorded, for the Stop hook to re-check.
+    An unreadable record is skipped rather than failing the hook.
+    """
     d = state_dir(session_id)
     out = []
     for fn in sorted(os.listdir(d)):
@@ -236,6 +250,11 @@ def written(session_id):
 
 
 def counter(session_id, name, bump=False):
+    """A per-session counter, read and optionally incremented.
+
+    Used to report an infrastructure problem once per session rather than
+    on every write, and to cap how many times Stop may block.
+    """
     path = os.path.join(state_dir(session_id), name)
     try:
         with io.open(path, encoding="utf-8") as fh:
@@ -528,6 +547,12 @@ def install(project, remove=False, python=None, names=None):
 # ------------------------------------------------------------------ main ---
 
 def main(argv):
+    """Entry point for `vq.py hook <mode>`: hook JSON on stdin, the handler's
+    output on stdout and stderr, its exit code returned.
+
+    A failure of the hook itself exits 1, which Claude Code shows and does
+    not treat as blocking: a broken hook must never wedge a session.
+    """
     mode = argv[1] if len(argv) > 1 else ""
     handler = {"post-tool-use": post_tool_use, "stop": stop}.get(mode)
     if handler is None:

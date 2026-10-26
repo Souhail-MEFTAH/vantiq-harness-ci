@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Vantiq Harness: make Claude Code verify what it builds on Vantiq through VIA.
 
 Run it as `python vq.py <command>` from a checkout or a vendored copy, or as

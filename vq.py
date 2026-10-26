@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Run the Vantiq harness from a checkout or a vendored copy.
 
     python vq.py <command> [args]        `python vq.py help` lists them

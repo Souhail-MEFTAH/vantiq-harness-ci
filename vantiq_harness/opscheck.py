@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """What a namespace costs when nobody is watching it.
 
 The single largest operational surprise across these demos was not a bug, it was
@@ -235,6 +237,13 @@ def dead_schedules(client, events):
 
 
 def report(repo, package, read_models, poll_seconds=4.0, nodes=1):
+    """Print what the package costs while nobody is using it.
+
+    The read models a screen polls (warmed, median of three calls), what an
+    idle tab costs per day at `poll_seconds` across `nodes`, and what is
+    scheduled to run whether or not anyone is present, including events
+    fired into a topic nothing subscribes to. Returns the poll cost.
+    """
     client = Client(repo=repo)
     print("ops check: %s on %s" % (package, client.server))
 

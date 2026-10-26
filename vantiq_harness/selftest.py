@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Prove every rule catches its trap, and does not fire on the innocent case.
 
 A linter whose rules are untested is worse than no linter: it reports confidently
@@ -342,6 +344,26 @@ WHEN EVENT OCCURS ON "demo.eda.IngestService/rawReading" AS event
 var x = event.value
 """, "rule-topic-package", False, None, PKG_RULE_HEAD))
 
+# AR-N22, verified on 1.45 by a shipped asset whose packaged rules bind all
+# three. Each was flagged as PS-02's prepended path before.
+CASES.append(("packaged rule on a /services/ event path is unaffected (AR-N22)", """
+RULE onRequest
+WHEN EVENT OCCURS ON "/services/demo.eda.IngestService/rawReading" AS event
+var x = event.value
+""", "rule-topic-package", False, None, PKG_RULE_HEAD))
+
+CASES.append(("packaged rule on a source's events is unaffected (AR-N22)", """
+RULE onMail
+WHEN EVENT OCCURS ON "/sources/demo.eda.Mailbox" AS event
+var x = event.value
+""", "rule-topic-package", False, None, PKG_RULE_HEAD))
+
+CASES.append(("a dotted topic is already qualified, and is not moved (AR-N22)", """
+RULE onWait
+WHEN EVENT OCCURS ON "/topics/io.vantiq/services/Callback/demo_waits" AS event
+var x = event.value
+""", "rule-topic-package", False, None, PKG_RULE_HEAD))
+
 # --- NR-18: an unqualified topic is prefixed with the file's package ---------
 CASES.append(("publish to a topic with no import", """
 PUBLISH {tick: 1} TO TOPIC "/missiledefense/tick"
@@ -486,6 +508,13 @@ return rows
 
 # `WHERE` matched this property path in the Retail demo and reported a
 # correct ternary as a bad query.
+CASES.append(("a variable named `where` is not a WHERE clause", """
+var target = "x"
+var where = target.trim()
+where = where.trim()
+return where
+""", "where-method-call", False))
+
 CASES.append(("a property named `where` is not the WHERE keyword", """
 var whereStore = pre.where.storeId != null ? SimulationEngine.evalTemplate(pre.where.storeId) : null
 return whereStore
@@ -728,6 +757,37 @@ var def = {name: "s", toolPrefix: null}
 return def
 """, "mcpserver-null", False))
 
+CASES.append(("a file with no PROCEDURE declaration at all", """
+var x = 1
+return x
+""", "no-signature", True, "Svc.thing", "package com.atlas.health\n\n"))
+
+CASES.append(("the null branch of a ternary is not a null field", """
+var p = opts.prefix != null ? opts.prefix : null
+var def = {name: "s"}
+UPSERT system.mcpservers(def)
+return p
+""", "mcpserver-null", False))
+
+# The exporter writes `PACKAGE`. A case-sensitive package test - the mistake
+# behind 67 false findings once already - made the 1.45 rule silent on every
+# exported tree.
+EXPORTED_HEAD = "PACKAGE com.atlas.health\n\nSTATELESS PROCEDURE Svc.thing(): Object\n\n"
+CASES.append(("an exporter's upper-case PACKAGE line counts (AR-F08)", """
+var l = SELECT ONE FROM llms WHERE name == "x"
+return l
+""", "unqualified-system-resource", True, "Svc.thing", EXPORTED_HEAD))
+
+CASES.append(("lower-case keywords still find a bare system resource", """
+var l = select one from llms where name == "x"
+return l
+""", "unqualified-system-resource", True))
+
+CASES.append(("a packaged type of your own called Projects is not system.projects", """
+var r = SELECT ONE FROM Projects WHERE projectId == "x"
+return r
+""", "unqualified-system-resource", False))
+
 
 def cross_file_case():
     files = {
@@ -960,6 +1020,46 @@ def ui_cases():
     mention = 'const HELP = "/topics/help-index"'
     out.append(("a topic path that is not a subscription is not flagged",
                 "topic-subscription" not in [f.rule for f in check_page(mention)]))
+
+    # Every other console rule, both ways. Until this block six of the eight
+    # had no case at all, while the README said every rule was driven both ways.
+    def rules(page, house=False):
+        return set(f.rule for f in check_page(page, house_style=house))
+
+    # Assembled at run time: a token-shaped literal in this file would be a
+    # finding of the repository scan, rightly.
+    url_safe = "Zq9-" + "x" * 39 + "="
+    standard = "Zq9+" + "x" * 38 + "/="
+    cases = [
+        ("hardcoded-endpoint", True, "an absolute Vantiq host assigned in the page (DF-03)",
+         'window.CFG = {baseUrl: "https://dev.vantiq.com/api/v1"}'),
+        ("hardcoded-endpoint", False, "an editable server field's default is not",
+         '<input id="server" value="https://dev.vantiq.com">'),
+        ("source-token", True, "a URL-safe token in the page source",
+         'const t = "%s"' % url_safe),
+        ("source-token", True, "a standard-alphabet token in the page source (it was missed)",
+         'const t = "%s"' % standard),
+        ("source-token", False, "a base64 data URI is not a token",
+         '<img src="data:image/png;base64,%s==">' % ("QUJD" * 40)),
+        ("swallowed-refusal", True, "a fetch whose failure is never inspected (DF-09)",
+         "const r = await fetch(u);\nrender(await r.json());"),
+        ("swallowed-refusal", False, "a fetch that checks r.ok is not",
+         "const r = await fetch(u);\nif (!r.ok) { showError(r) }"),
+        ("grid-min-width", True, "a grid with no minmax(0, ...) guard (DF-19)",
+         "#app{display:grid}"),
+        ("grid-min-width", False, "a grid whose column is pinned is not",
+         "#app{display:grid;grid-template-columns:minmax(0,1fr)}"),
+        ("external-reference", True, "a relative asset reference in a hosted page",
+         '<link rel="stylesheet" href="./styles.css">'),
+        ("external-reference", False, "an in-page anchor and an absolute URL are not",
+         '<a href="#top">top</a><link rel="stylesheet" href="https://cdn.example/x.css">'),
+    ]
+    for rule, fires, label, page in cases:
+        out.append(("%s %s" % (label, "is flagged" if fires else ""), (rule in rules(page)) == fires))
+    dash = u"<p>one — two</p>"
+    out.append(("an em-dash is house style, silent by default", "em-dash" not in rules(dash)))
+    out.append(("and reported only when house style is asked for",
+                "em-dash" in rules(dash, house=True)))
     return out
 
 
@@ -1062,6 +1162,32 @@ def tree_cases():
             out.append(("and it names the path the binding actually moved to",
                         bool(flagged)
                         and "/com.acme.notify.Hub/retry" in flagged[0].message))
+
+            # A LONGER path is a different topic. A substring test counted
+            # /<pkg>/retryDelivery as naming /<pkg>/retry.
+            wt(pub_path, [line.replace("/retry", "/retryDelivery") for line in publisher])
+            out.append(("a publisher to a longer path does not satisfy the binding",
+                        any(f.rule == "rule-topic-package"
+                            for fs in check_tree(topic_root).values() for f in fs)))
+            os.remove(os.path.join(topic_root, pub_path))
+
+            # The file alone, as the hooks see it: no tree to search, and its
+            # comment names the real path.
+            alone = check_text("// Consumers publish to /com.acme.notify.Hub/retry.\n"
+                               + "\n".join(retry_rule), None)
+            out.append(("a rule naming its real path is not flagged even on its own",
+                        not any(f.rule == "rule-topic-package" for f in alone)))
+
+            # An ingestion topic: the publisher is a CONSUMER, outside the tree
+            # by design, and the rule names its real path. IntersectionTwin's
+            # Readings rule is exactly this, and was flagged while working.
+            wt(os.path.join("rules", "com", "acme", "notify", "Hub", "RetryDue.vail"),
+               ["// Consumers publish readings to /com.acme.notify.Hub/retry."] + retry_rule)
+            out.append(("a rule whose real topic is named for its consumers is not flagged",
+                        not any(f.rule == "rule-topic-package"
+                                for fs in check_tree(topic_root).values() for f in fs)))
+            wt(os.path.join("rules", "com", "acme", "notify", "Hub", "RetryDue.vail"),
+               retry_rule)
 
             # PS-02's own input: not a /topics/ path, so the package is
             # prepended whole and the binding resolves to nothing. No
@@ -1407,6 +1533,15 @@ def hook_cases():
             env={"CLAUDE_PROJECT_DIR": proj})
         out.append(("through the real client, an unreachable host does not block or leak",
                     code == 0 and o and "fake-secret-hook" not in (o or "") + (e or "")))
+        # SECURITY.md promises the token is not written to the hooks' state
+        # either. The state outlives the session, in the temp directory, so it
+        # is the place a leak would sit unnoticed.
+        state = hooks.state_dir("real")
+        persisted = "".join(io.open(os.path.join(state, f), encoding="utf-8").read()
+                            for f in sorted(os.listdir(state)))
+        out.append(("the token is not written to the hooks' session state (%d file(s))"
+                    % len(os.listdir(state)),
+                    os.listdir(state) and "fake-secret-hook" not in persisted))
 
         # --- install ---------------------------------------------------------
         settings = os.path.join(proj, ".claude", "settings.local.json")
@@ -1509,10 +1644,29 @@ def copy_cases():
         with contextlib.redirect_stdout(io.StringIO()):
             vq.cmd_package(pkg)
             vq.cmd_install(proj)
+        # An upgrade installs over the previous copy. On Windows a checkout in
+        # OneDrive passes the read-only attribute on to every copied folder,
+        # and removing the old copy failed with "Access is denied". Make the
+        # copy's folder read-only the way that happens, and install again.
+        import stat
+        os.chmod(os.path.join(vendored, "vantiq_harness"), stat.S_IREAD | stat.S_IEXEC)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                vq.cmd_install(proj)
+            reinstalled = os.path.exists(os.path.join(vendored, "vantiq_harness", "cli.py"))
+        except (OSError, SystemExit):
+            reinstalled = False
         top = sorted(n for n in os.listdir(vendored) if n.endswith(".py"))
         run = subprocess.run([sys.executable, os.path.join(vendored, "vq.py"), "--version"],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              universal_newlines=True)
+        # `package` into the directory it runs from deleted its own package.
+        # Run it from the disposable vendored copy, never from this checkout.
+        selfpack = subprocess.run([sys.executable, os.path.join(vendored, "vq.py"),
+                                   "package", vendored],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  universal_newlines=True)
+        survived = os.path.exists(os.path.join(vendored, "vantiq_harness", "cli.py"))
         return [
             ("a `package` copy carries LICENSE and NOTICE",
              all(os.path.exists(os.path.join(pkg, f)) for f in ("LICENSE", "NOTICE"))),
@@ -1522,13 +1676,264 @@ def copy_cases():
              % (", ".join(top) or "none"), top == ["vq.py"]),
             ("an upgrade removes what a flat-layout copy left behind",
              not os.path.exists(os.path.join(vendored, "client.py"))),
+            ("an upgrade installs over a previous copy whose folder is read-only",
+             reinstalled),
             ("`package` never deletes in a directory it does not own",
              io.open(os.path.join(pkg, "client.py"), encoding="utf-8").read() == "# theirs"),
             ("the vendored copy runs on its own (%s)" % run.stdout.strip()[:40],
              run.returncode == 0 and run.stdout.startswith("vantiq-harness ")),
+            ("`package` refuses to copy into itself, and deletes nothing",
+             selfpack.returncode != 0 and "into itself" in selfpack.stdout and survived),
         ]
     finally:
+        # The copies carry read-only folders on some machines (see above), and
+        # ignore_errors alone would leave them in the temp directory every run.
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(root, onexc=vq._force_remove)
+        else:
+            shutil.rmtree(root, onerror=vq._force_remove)
+
+
+def cli_cases():
+    """The command line's own handling of what a user types."""
+    import contextlib
+    import shutil
+    import tempfile
+    from . import cli
+    out = []
+    root = tempfile.mkdtemp()
+    try:
+        big = "<html>" + "x" * 5000 + "</html>"
+        for name in ("admin.html", "terminal.js", "app.min.js", "vendor-min.js", "tiny.html"):
+            io.open(os.path.join(root, name), "w", encoding="utf-8").write(
+                "<p>small</p>" if name == "tiny.html" else big)
+        seen = sorted(os.path.basename(p) for p in cli.console_files(root))
+        out.append(("`ui` lints admin.html and terminal.js (it skipped anything with `min.`)",
+                    seen == ["admin.html", "terminal.js"]))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["asset", os.path.join(root, "no such folder")])
+            said = ""
+        except SystemExit as exc:
+            said = str(exc)
+        out.append(("`asset` on a missing path is a message, not a traceback",
+                    said.startswith("no such directory")))
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            code = cli.main(["check"])
+        out.append(("wrong arguments are reported as such, with exit status 2",
+                    code == 2 and "wrong arguments" in buf.getvalue()))
+
+        # The drift gate tells the user to re-run with --allow-drift. Until it
+        # was a flag, nothing on the command line could pass it.
+        from . import push
+        seen = {}
+
+        def record(project, package, allow_drift=False, **kw):
+            seen["allow_drift"] = allow_drift
+            return 0
+
+        real_run, push.run = push.run, record
+        try:
+            cli.main(["push", root, "com.acme", "--allow-drift"])
+            try:
+                cli.main(["push", root, "com.acme", "--force"])
+                refused = ""
+            except SystemExit as exc:
+                refused = str(exc)
+        finally:
+            push.run = real_run
+        out.append(("`push --allow-drift` reaches the drift gate",
+                    seen.get("allow_drift") is True))
+        out.append(("an unknown push flag is refused rather than ignored",
+                    refused.startswith("push takes one flag")))
+    finally:
         shutil.rmtree(root, ignore_errors=True)
+    return out
+
+
+def push_cases():
+    """The push pipeline's gates, each driven both ways against a fake server.
+
+    `push` is the one command that WRITES, and it had no tests at all. Its
+    whole design is that a gate which cannot test must not report a pass, so
+    the cases that matter most are the ones where nothing ran.
+    """
+    import contextlib
+    import shutil
+    import tempfile
+    import urllib.parse as _up
+    from . import push
+
+    class FakeClient(object):
+        server = "https://vantiq.example"
+        connection = None
+
+        def __init__(self, services=None, procedures=None, replies=None,
+                     service_post=200):
+            self.services = services or {}
+            self.procedures = procedures or []
+            self.replies = replies or {}
+            self.service_post = service_post
+            self.upserts, self.executed = [], []
+
+        def call(self, method, path, body=None, **kw):
+            name = _up.unquote(path.split("/", 1)[1]) if "/" in path else ""
+            if method == "GET" and path.startswith("services/") and name in self.services:
+                return 200, self.services[name]
+            return 400, [{"code": "io.vantiq.resource.not.found"}]
+
+        def select(self, resource, where=None, props=None, limit=None):
+            svc = (where or {}).get("serviceName")
+            return [dict(r) for r in self.procedures if r.get("serviceName") == svc]
+
+        def raw(self, method, path, body=None, **kw):
+            if path.startswith("procedures/"):
+                fqn = path.split("/", 1)[1]
+                self.executed.append(fqn)
+                return self.replies.get(fqn, (200, {"ok": True}))
+            return self.service_post, {}
+
+        def snapshot(self, package):
+            return {"procedures/%s" % u["name"]: 2 for u in self.upserts}
+
+        def upsert(self, resource, definition):
+            self.upserts.append(definition)
+
+        def vail_errors(self, package):
+            return {}
+
+    out = []
+
+    # --- signature_of ------------------------------------------------------
+    sig = push.signature_of(
+        'package com.acme\n\nPROCEDURE Svc.op(a String DESCRIPTION "x (y) | z", '
+        'b Integer): Object\n\nif (a) {\n    b = 1\n}\nreturn b\n')
+    out.append(("signature: parentheses inside a DESCRIPTION do not end the list",
+                sig == ("Svc.op", ["a", "b"], False)))
+    sig = push.signature_of("package com.acme\n\nPRIVATE STATELESS PROCEDURE Svc.h(x Object)"
+                            ": Object\n\nreturn x\n")
+    out.append(("signature: PRIVATE at the start of a line is seen", bool(sig) and sig[2]))
+    out.append(("signature: no declaration is None, not a guess",
+                push.signature_of("var x = 1\nreturn x\n") is None))
+
+    # --- interface_drift ---------------------------------------------------
+    explicit = {"com.acme.Svc": {"hasExplicitInterface": True, "interface": [
+        {"name": "op", "parameters": [{"name": "a"}]}]}}
+    procs = [{"name": "op", "serviceName": "com.acme.Svc",
+              "script": "package com.acme\n\nPROCEDURE Svc.op(a String, b String): Object\n\nreturn a\n"},
+             {"name": "h", "serviceName": "com.acme.Svc",
+              "script": "package com.acme\n\nPRIVATE PROCEDURE Svc.h(): Object\n\nreturn 1\n"},
+             {"name": "fresh", "serviceName": "com.acme.Svc",
+              "script": "package com.acme\n\nPROCEDURE Svc.fresh(): Object\n\nreturn 1\n"}]
+    drift = dict(((s, n), why) for s, n, why, _d, _l in
+                 push.interface_drift(FakeClient(services=explicit), procs, "com.acme"))
+    out.append(("drift: a changed parameter list on an explicit interface is caught",
+                drift.get(("com.acme.Svc", "op")) == "parameter list differs"))
+    out.append(("drift: a new public procedure missing from the interface is caught",
+                drift.get(("com.acme.Svc", "fresh")) == "not in the declared interface"))
+    out.append(("drift: a PRIVATE helper is not an operation and is not drift",
+                ("com.acme.Svc", "h") not in drift))
+    derived = {"com.acme.Svc": {"hasExplicitInterface": False, "interface": []}}
+    out.append(("drift: a service that derives its interface cannot drift",
+                not push.interface_drift(FakeClient(services=derived), procs, "com.acme")))
+
+    # --- smoke: what counts as proof that the class assembled ---------------
+    def smoke_one(status, body, params=None):
+        fc = FakeClient(procedures=[{"name": "op", "serviceName": "com.acme.Svc",
+                                     "isPrivate": False, "parameters": params}],
+                        replies={"com.acme.Svc.op": (status, body)})
+        return push.smoke(fc, ["com.acme.Svc"])
+
+    b, t, u = smoke_one(400, [{"message": "Service could not be compiled: startup failed"}])
+    out.append(("smoke: a compile failure is BROKEN", b and not t))
+    b, t, u = smoke_one(200, {"ok": True})
+    out.append(("smoke: a 200 proves assembly", t == 1 and not b and not u))
+    b, t, u = smoke_one(400, [{"message": "The parameter: x is required but has not "
+                                          "been assigned a value"}], params=[{"name": "x"}])
+    out.append(("smoke: an argument error proves assembly too", t == 1))
+    b, t, u = smoke_one(401, {"error": "Authentication failed"})
+    out.append(("smoke: a rejected token proves NOTHING ran (was counted a pass)",
+                t == 0 and len(u) == 1 and "nothing ran" in u[0][1]))
+    b, t, u = smoke_one(400, [{"code": "io.vantiq.resource.not.found",
+                               "message": "not found"}])
+    out.append(("smoke: not-found is HTTP 400 on Vantiq, and is not a pass (NR-33)",
+                t == 0 and len(u) == 1 and "does not exist" in u[0][1]))
+    b, t, u = smoke_one(0, None)
+    out.append(("smoke: an unreachable server is unverifiable", t == 0 and len(u) == 1))
+    b, t, u = smoke_one(500, [{"code": "io.vantiq.vail.runtime.error", "message": "boom"}])
+    out.append(("smoke: a runtime error raised BY the class proves it assembled",
+                t == 1 and not u))
+    fc = FakeClient(procedures=[{"name": "h", "serviceName": "com.acme.Svc", "isPrivate": True}])
+    b, t, u = push.smoke(fc, ["com.acme.Svc"])
+    out.append(("smoke: a service with nothing public to call is named unverifiable",
+                t == 0 and u and "no public procedure" in u[0][1]))
+    fc = FakeClient(procedures=[
+        {"name": "withArgs", "serviceName": "com.acme.Svc", "parameters": [{"name": "x"}]},
+        {"name": "noArgs", "serviceName": "com.acme.Svc", "parameters": None}])
+    push.smoke(fc, ["com.acme.Svc"])
+    out.append(("smoke: a zero-argument procedure is preferred as the probe",
+                fc.executed == ["com.acme.Svc.noArgs"]))
+
+    # --- run: the pipeline end to end ---------------------------------------
+    root = tempfile.mkdtemp()
+    try:
+        tree = os.path.join(root, "src", "procedures")
+        os.makedirs(os.path.join(tree, "Svc"))
+        io.open(os.path.join(tree, "Svc", "op.vail"), "w", encoding="utf-8").write(
+            "package com.acme\n\nSTATELESS PROCEDURE Svc.op(): Object\n\nreturn {ok: true}\n")
+        rows = [{"name": "op", "serviceName": "com.acme.Svc", "isPrivate": False}]
+
+        def go(fc, **kw):
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                code = push.run(root, "com.acme", client=fc, **kw)
+            return code, buf.getvalue()
+
+        code, text = go(FakeClient(procedures=rows))
+        out.append(("run: a clean tree pushes, executes and exits 0", code == 0))
+        fc = FakeClient(procedures=rows, services={"com.acme.Svc": {
+            "hasExplicitInterface": True, "interface": [{"name": "op", "parameters": [
+                {"name": "a"}]}]}})
+        code, text = go(fc)
+        out.append(("run: interface drift stops the push before anything is written",
+                    code == 1 and fc.upserts == [] and "nothing was pushed" in text))
+        out.append(("run: the drift message names a flag the command line accepts",
+                    "--allow-drift" in text))
+        fc = FakeClient(procedures=rows, services={"com.acme.Svc": {
+            "hasExplicitInterface": True, "interface": [{"name": "op", "parameters": [
+                {"name": "a"}]}]}})
+        code, text = go(fc, allow_drift=True)
+        out.append(("run: allowed drift is pushed, and the interface rebuilt",
+                    code == 0 and len(fc.upserts) == 1 and "proceeding as asked" in text))
+        code, text = go(FakeClient(procedures=rows, service_post=400))
+        out.append(("run: a refused interface rebuild fails the push (was ignored)",
+                    code == 1 and "was refused" in text))
+        code, text = go(FakeClient(procedures=rows, replies={
+            "com.acme.Svc.op": (400, [{"message": "startup failed"}])}))
+        out.append(("run: a service that will not assemble fails the push", code == 1))
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            code = push.run(os.path.join(root, "nowhere"), "com.acme", client=FakeClient())
+        out.append(("run: a missing procedure tree is a message, not a traceback",
+                    code == 1 and "no procedure tree" in buf.getvalue()))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    # --- collect: the filesystem is the manifest ----------------------------
+    root = tempfile.mkdtemp()
+    try:
+        for rel in ("Svc/op.vail", "Other/x.vail", "_package/util.vail"):
+            path = os.path.join(root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            io.open(path, "w", encoding="utf-8").write("return 1\n")
+        every = dict((p["name"], p.get("serviceName")) for p in push.collect(root, "com.acme"))
+        out.append(("collect: a service procedure is short name plus serviceName",
+                    every.get("op") == "com.acme.Svc"))
+        out.append(("collect: _package holds standalone procedures, fully qualified",
+                    "com.acme.util" in every and every["com.acme.util"] is None))
+        only = [p["name"] for p in push.collect(root, "com.acme", only={"Svc"})]
+        out.append(("collect: `only` limits the push to the named services", only == ["op"]))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return out
 
 
 def citation_cases():
@@ -1668,6 +2073,11 @@ def asset_cases():
          plus("/sources/com.vantiq.accel.demo.Channel", "visibleResources"), ctx, "visible-kind"),
         ("an LLM CAN be visible, in either spelling",
          plus("/llms/com.vantiq.accel.ai.Embedding", "visibleResources"), ctx, None),
+        # Verified in the asset standards: a GenAI Component is visible, listed
+        # under genaiflows. A guessed spelling flagged the first two that did.
+        ("a GenAI Component CAN be visible, as /system.genaiflows/<name>",
+         plus("/system.genaiflows/com.vantiq.accel.demo.GuardedTool", "visibleResources"),
+         ctx, None),
         ("no README in visibleResources", with_(visibleResources=[
             {"resourceReference": "/services/com.vantiq.accel.demo.Thing"}]), ctx,
          "readme-visible"),
@@ -1684,6 +2094,12 @@ def asset_cases():
           "interfaces": ctx["interfaces"]}, "procedure-listed"),
         ("a generated <Service>.js is listed",
          plus("/documents/com.vantiq.accel.demo.Thing.js"), ctx, "generated-listed"),
+        # A `.js` document is generated only when it is named after a service.
+        # Any-`.js` flagged a viewer and a bundled three.js in a real asset.
+        ("a hand-written .js document is not generated",
+         plus("/documents/com/vantiq/accel/demo/Thing/viewer.js"), ctx, None),
+        ("a third-party library shipped as a document is not generated",
+         plus("/documents/com/vantiq/accel/demo/Thing/lib/three.r128.min.js"), ctx, None),
         ("a generated PartitionedState type is listed",
          plus("/types/com.vantiq.accel.demo.Agent.PartitionedState"), ctx, "generated-listed"),
         # The IDE adds `<Service>.js` itself and marks it. Those entries are
@@ -1774,53 +2190,84 @@ def asset_cases():
         os.makedirs(os.path.join(tmp, "documents"))
         path, found = assetcheck.check_asset(tmp)
         yield "a folder with no assembly definition is silent", (path is None and not found)
+
+        # A procedure the exporter marks GENERATED is regenerated by install
+        # and must not be listed, so procedure-listed must not ask for it.
+        pdir = os.path.join(tmp, "procedures", "com", "acme")
+        os.makedirs(pdir)
+        io.open(os.path.join(pdir, "Svc_op.vail"), "w", encoding="utf-8").write(
+            "package com.acme\n\nPROCEDURE Svc.op(): Object\n\nreturn 1\n")
+        io.open(os.path.join(pdir, "Agent_a2a_dispatchPlan.vail"), "w", encoding="utf-8").write(
+            "// GENERATED -- DO NOT EDIT\npackage com.acme\n\n"
+            "PROCEDURE Agent.a2a_dispatchPlan(): Object\n\nreturn 1\n")
+        yield ("a GENERATED procedure is not one the assembly has to list",
+               sorted(assetcheck.on_disk_procedures(tmp)) == ["com.acme.Svc.op"])
+
+        # A project definition that is not JSON is reported, not crashed on.
+        os.makedirs(os.path.join(tmp, "projects"))
+        io.open(os.path.join(tmp, "projects", "broken.json"), "w",
+                encoding="utf-8").write("{ not json")
+        _path, broken = assetcheck.check_asset(tmp)
+        yield ("an unreadable project definition is a finding, not a traceback",
+               [f.rule for f in broken] == ["project-unreadable"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def main():
-    failures = 0
-    print("rule cases")
+def _rule_results():
+    """The single-rule cases, labelled with what fired when one fails."""
     for c in CASES:
         ok, name, rule, fired, unexpected = case(*c)
-        mark = "ok  " if ok else "FAIL"
+        label = "%-52s %s" % (name[:52], rule)
         if not ok:
-            failures += 1
-        note = ""
-        if not ok:
-            note = "  (fired: %s" % ([f.rule for f in fired] or "nothing")
-            if unexpected:
-                note += ", collateral: %s" % unexpected
-            note += ")"
-        print("  %s %-52s %s%s" % (mark, name[:52], rule, note))
+            label += "  (fired: %s%s)" % (
+                [f.rule for f in fired] or "nothing",
+                (", collateral: %s" % unexpected) if unexpected else "")
+        yield label, ok
 
-    print("\nblanking")
-    for name, ok in blanking_cases():
-        if not ok:
-            failures += 1
-        print("  %s %s" % ("ok  " if ok else "FAIL", name))
 
-    print("\ncross-file")
-    for name, ok in cross_file_case():
-        if not ok:
-            failures += 1
-        print("  %s %s" % ("ok  " if ok else "FAIL", name))
+# Every group, in run order. tests/test_selftest.py parametrizes over this, so a
+# group added here is picked up by pytest and CI with no second list to update.
+GROUPS = (
+    ("rule cases", _rule_results),
+    ("blanking", blanking_cases),
+    ("cross-file", cross_file_case),
+    ("citations", citation_cases),
+    ("tree layouts", tree_cases),
+    ("VIA connection", connection_cases),
+    ("hooks", hook_cases),
+    ("push", push_cases),
+    ("assets", asset_cases),
+    ("copies", copy_cases),
+    ("command line", cli_cases),
+    ("REST traps", client_cases),
+    ("scheduled events", ops_cases),
+    ("console", ui_cases),
+)
 
-    for label, fn in (("citations", citation_cases),
-                      ("tree layouts", tree_cases),
-                      ("VIA connection", connection_cases),
-                      ("hooks", hook_cases),
-                      ("assets", asset_cases),
-                      ("copies", copy_cases),
-                      ("REST traps", client_cases),
-                      ("scheduled events", ops_cases),
-                      ("console", ui_cases)):
-        print("\n%s" % label)
-        for name, ok in fn():
+
+def run_group(fn):
+    """[(name, ok)] for one group. A group that raises is one failure.
+
+    Without this, one group raising - a fixture that no longer matches, a
+    regression that crashes instead of failing - aborted the whole run, and
+    every group after it reported nothing at all.
+    """
+    try:
+        return list(fn())
+    except Exception as exc:  # reported, never swallowed
+        return [("the group itself raised %s: %s" % (type(exc).__name__, exc), False)]
+
+
+def main():
+    """Run every group and print the results. Returns 1 if anything failed."""
+    failures = 0
+    for i, (label, fn) in enumerate(GROUPS):
+        print("%s%s" % ("\n" if i else "", label))
+        for name, ok in run_group(fn):
             if not ok:
                 failures += 1
             print("  %s %s" % ("ok  " if ok else "FAIL", name))
-
     print("\n%d failure(s)" % failures)
     return 1 if failures else 0
 

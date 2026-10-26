@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """A Vantiq client that refuses to mistake acknowledgement for success.
 
 The platform's failure signature is uniform: the write returns HTTP 200 and
@@ -30,7 +32,9 @@ import urllib.request
 
 
 class VantiqError(RuntimeError):
-    pass
+    """A request the platform refused, or one this client refused to send
+    because it matches a recorded trap.
+    """
 
 
 # Every Vantiq host serves its VIA MCP server at this path. It is the connection
@@ -408,12 +412,20 @@ def _modal(values):
 
 
 def error_text(body):
+    """The `code: message` pairs of a Vantiq error body, joined for display."""
     rows = body if isinstance(body, list) else [body]
     return "; ".join("%s: %s" % (r.get("code"), r.get("message"))
                      for r in rows if isinstance(r, dict))
 
 
 class Client(object):
+    """REST client for one Vantiq namespace, on the VIA connection Claude Code uses.
+
+    Given no token, it reads the connection from Claude Code's MCP
+    configuration for `repo` - local, project or user scope - and
+    `connection` records which one, without the token, so a caller can say
+    which namespace it is about to touch.
+    """
     def __init__(self, repo=None, server=None, token=None, timeout=180):
         # `connection` describes where the credentials came from, without the
         # token, so callers can say which namespace they are about to touch.
@@ -427,6 +439,11 @@ class Client(object):
 
     # ---------------------------------------------------------------- raw ---
     def raw(self, method, path, body=None, query=None, api=True):
+        """One request. Returns (status, body), the body parsed as JSON when it is.
+
+        Refuses before sending a path or POST body that matches a recorded trap
+        (see _path_trap and body_trap), raising VantiqError.
+        """
         if api:
             trap = _path_trap(path, method)
             if trap:
@@ -473,6 +490,11 @@ class Client(object):
 
     # -------------------------------------------------------------- reads ---
     def select(self, resource, where=None, props=None, limit=None):
+        """Rows of `resource` matching `where`, limited to `props` if given.
+
+        Raises VantiqError on any status but 200, so an empty list always means
+        nothing matched, never that the query failed.
+        """
         q = {}
         if where:
             q["where"] = json.dumps(where)
@@ -487,6 +509,10 @@ class Client(object):
         return body if isinstance(body, list) else []
 
     def execute(self, fqn, params=None):
+        """Run a procedure by fully-qualified name and return its result.
+
+        Raises VantiqError on any status but 200.
+        """
         status, body = self.call("POST", "procedures/" + fqn, params or {})
         if status != 200:
             raise VantiqError("%s -> %s: %s" % (fqn, status, json.dumps(body)[:600]))

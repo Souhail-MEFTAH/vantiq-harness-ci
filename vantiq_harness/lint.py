@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Static checks on VAIL source, one rule per trap that has actually cost us.
 
 Every rule here exists because code got past every check at hand and broke
@@ -35,6 +37,9 @@ PRIVATE_SIG = re.compile(
 
 
 class Finding(object):
+    """One problem a rule found: the rule, the line, the message, the offending
+    source line, and the NOTES.md id of the learning that earned the rule.
+    """
     def __init__(self, rule, line, message, snippet="", note=None):
         self.rule, self.line, self.message, self.snippet = rule, line, message, snippet
         # Which NOTES.md id earned this rule, e.g. SC-A06. A guard whose
@@ -582,6 +587,21 @@ def _is_rule(code):
 # only paths that start with a slash are interesting here.
 _TOPIC_LITERAL = re.compile(r"\"(/[\w./-]+)\"")
 
+# The first segment of a WHEN path that names a resource's events rather than
+# a topic. See rule_topic_package and AR-N22.
+RESOURCE_EVENTS = ("sources", "services", "types")
+
+
+def names_path(text, path):
+    """True when `text` names exactly the topic `path`, not a longer one.
+
+    A substring test let `/p/retryDelivery` count as naming `/p/retry`, which
+    suppressed the finding for a rule nothing publishes to. A dot continues the
+    path only when a word follows it: a sentence ending in the path still names
+    it.
+    """
+    return re.search(re.escape(path) + r"(?![\w/-]|\.\w)", text) is not None
+
 
 def rule_topic_package(text, code, ctx):
     """A `package` line in a topic-triggered RULE moves the event binding.
@@ -611,7 +631,8 @@ def rule_topic_package(text, code, ctx):
     """
     if not _is_rule(code):
         return []
-    pkg = re.search(r"^\s*package\s+([\w.]+)", code, re.M)
+    # Case-insensitive: the exporter writes `PACKAGE` (see rule_package).
+    pkg = re.search(r"^\s*package\s+([\w.]+)", code, re.M | re.I)
     if not pkg:
         return []
     out = []
@@ -621,16 +642,35 @@ def rule_topic_package(text, code, ctx):
         if not topic:
             continue
         path, package = topic.group(1), pkg.group(1)
+        # Resource events are not topics, and the package touches none of them
+        # (AR-N22): a source's events, a service's events, a type's events.
+        # Notification Hub binds `/sources/...` and `/services/.../<Event>`
+        # from packaged rules, and its approval scenarios pass end to end.
+        if path.lstrip("/").split("/", 1)[0] in RESOURCE_EVENTS:
+            continue
         documented = re.match(r"^/topics/(.+)$", path)
+        if documented and "." in documented.group(1).split("/", 1)[0]:
+            # A topic whose first segment is dotted is already qualified, and
+            # is left alone (AR-N22): Callback.register returns
+            # /topics/io.vantiq/services/Callback/<id>, a packaged rule
+            # receives it, and its resolved resourceBinding shows the path
+            # unchanged.
+            continue
         if documented:
             bound = "/%s/%s" % (package, documented.group(1))
+            # The rule's own text naming its real path - in its comment, for the
+            # consumers who publish to it - settles it even with no tree to
+            # search, which is the case in the hooks.
+            if names_path(text, bound):
+                continue
             finding = Finding(
                 "rule-topic-package", line_of(text, pkg.start()),
                 "this rule declares a package and binds `%s`, so it actually "
-                "binds `%s`: the package replaces `/topics`. Publish to `%s`, "
-                "or remove the package line." % (path, bound, bound),
+                "binds `%s`: the package replaces `/topics`. Unless something "
+                "publishes to `%s`, or consumers are told to, publish there or "
+                "remove the package line." % (path, bound, bound),
                 line_text(text, pkg.start()), note="AR-N08")
-            # check_tree drops this when a publisher in the tree agrees with it.
+            # check_tree drops this when the tree names the bound path.
             finding.satisfied_by_publish = bound
         else:
             finding = Finding(
@@ -667,7 +707,7 @@ def rule_unimported_topic(text, code, ctx):
     top-level package is reported. That left 3 findings, which is the shape
     NR-18 describes.
     """
-    pkg = re.search(r"^\s*package\s+([\w.]+)", code, re.M)
+    pkg = re.search(r"^\s*package\s+([\w.]+)", code, re.M | re.I)
     if not pkg:
         return []
     root = pkg.group(1).split(".")[0]
@@ -1165,7 +1205,11 @@ def rule_where_method_call(text, code, ctx):
     here wrote.
     """
     out = []
-    for m in re.finditer(r"(?<![\w.])WHERE\b", code, re.I):
+    # Not followed by `=`: `where = target.trim()` assigns a variable that
+    # happens to be called `where`, and `WITH where = {...}` is the fix this
+    # rule recommends. Neither is a WHERE clause. The first flagged working
+    # code in the Notification Hub asset on 1.45.
+    for m in re.finditer(r"(?<![\w.])WHERE\b(?!\s*=)", code, re.I):
         end = code.find("\n", m.end())
         clause = code[m.end():end if end != -1 else len(code)]
         call = re.search(r"\b\w+\s*\.\s*\w+\s*\(", clause)
@@ -1273,9 +1317,12 @@ SYSTEM_ONLY = ("llms", "mcpservers", "semanticindexes", "genaiflows",
                "assemblyconfigs", "resourceconfigs", "projects", "catalogs",
                "tokens", "secrets", "serviceusers", "sources")
 
+# The keywords are case-insensitive and the resource name is NOT: system
+# resources are lower case, and with the whole pattern case-insensitive a
+# packaged type of one's own called `Projects` or `Tokens` - which correctly
+# resolves into the package - was told to become `system.projects`.
 SYSTEM_VERB = re.compile(
-    r"\b(?:FROM|INTO|UPSERT|INSERT|UPDATE|DELETE)\s+(%s)\b" % "|".join(SYSTEM_ONLY),
-    re.I)
+    r"\b(?i:FROM|INTO|UPSERT|INSERT|UPDATE|DELETE)\s+(%s)\b" % "|".join(SYSTEM_ONLY))
 
 
 def rule_unqualified_system_resource(text, code, ctx):
@@ -1284,7 +1331,7 @@ def rule_unqualified_system_resource(text, code, ctx):
     AR-F8. Only fires in a file with a `package` line, because the trap IS the
     package: without one there is nothing for the bare name to resolve into.
     """
-    if not re.search(r"^[ \t]*package\s+\S+", code, re.M):
+    if not re.search(r"^[ \t]*package\s+\S+", code, re.M | re.I):
         return []
     out = []
     for m in SYSTEM_VERB.finditer(code):
@@ -1320,7 +1367,9 @@ def rule_mcpserver_null(text, code, ctx):
                      code, re.I):
         return []
     out = []
-    for m in re.finditer(r"(\w+)\s*:\s*null\b", code):
+    # An object-literal field only: after `{` or `,`. Without that, the else
+    # branch of a ternary - `cond ? x : null` - read as a field named `x`.
+    for m in re.finditer(r"[{,]\s*(\w+)\s*:\s*null\b", code):
         out.append(Finding(
             "mcpserver-null", line_of(text, m.start()),
             "`%s: null` in a file that writes an MCP server: a null field "
@@ -1500,6 +1549,11 @@ def _chained_calls(text, code, known):
 # ----------------------------------------------------------------- driver ---
 
 def check_text(text, expect=None):
+    """Every single-file rule against one VAIL source. Returns [Finding].
+
+    `expect` is what the declared name should be, derived from the file's
+    path; pass None where there is no path to compare against.
+    """
     code = blank(text)
     m = SIG.search(code)
     params = []
@@ -1619,32 +1673,33 @@ def check_tree(root):
     return results
 
 
-PUBLISH_TOPIC = re.compile(r"PUBLISH\b[^\n]*?\bTO\s+TOPIC\s+\"([^\"]+)\"", re.I)
-
-
 def _drop_satisfied_bindings(files, results):
-    """Remove moved-binding findings the tree itself answers.
+    """Remove moved-binding findings the tree shows its author already knows.
 
     A packaged rule binding `"/topics/retry"` really binds `/<package>/retry`
-    (AR-N08). That is only a defect if nobody publishes there - and in the one
-    shipped asset that does it, a procedure publishes to exactly that path. The
-    finding is raised per file, where the publisher is invisible; it is settled
-    here, where the whole tree is.
+    (AR-N08). The defect is an author who does not know that, and so publishes
+    to `/topics/retry` and waits for a rule that never fires. Two shipped
+    assets show the two ways an author who DOES know shows it:
+
+      * a procedure in the tree publishes to the qualified path (Notification
+        Hub's retry topic);
+      * the qualified path is named in the tree, because the publisher is not
+        in it at all: IntersectionTwin's `Readings` rule is an ingestion point
+        for consumers, its comment names the real path, and its README tells
+        consumers to publish there. Suppressing only on an in-tree PUBLISH
+        flagged that working asset.
+
+    So the bound path appearing anywhere in the tree's raw text settles it. The
+    finding is raised per file, where neither is visible; it is settled here,
+    where the whole tree is.
     """
-    published = set()
-    for text in files.values():
-        # Raw text, NOT the blanked view: `blank` wipes string CONTENTS, so the
-        # topic path - the whole point of the match - comes back empty. The
-        # rule's own WHEN scan reads raw text for the same reason. The cost is
-        # that a commented-out PUBLISH counts, which is the safe direction: it
-        # suppresses a warning rather than inventing one.
-        for m in PUBLISH_TOPIC.finditer(text):
-            published.add(m.group(1))
-    if not published:
-        return
+    # Raw text, NOT the blanked view: `blank` wipes string contents and
+    # comments, which are exactly where the path is named.
+    corpus = "\n".join(files.values())
     for path in list(results):
         kept = [f for f in results[path]
-                if getattr(f, "satisfied_by_publish", None) not in published]
+                if not (getattr(f, "satisfied_by_publish", None)
+                        and names_path(corpus, f.satisfied_by_publish))]
         if kept:
             results[path] = kept
         else:

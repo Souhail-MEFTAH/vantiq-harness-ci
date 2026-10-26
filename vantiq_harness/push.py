@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Push VAIL from a source tree, and prove it works before saying so.
 
 The pipeline, in the order the failures demand:
@@ -27,10 +29,9 @@ service proves it.
 import json
 import os
 import re
-import sys
 import urllib.parse
 
-from .client import Client, VantiqError, describe_connection
+from .client import Client, VantiqError, describe_connection, is_not_found
 from .lint import SIG, check_tree
 from .source import blank
 
@@ -193,6 +194,12 @@ def smoke(client, services):
 
     An ARGUMENT error is a PASS. "parameter is required but has not been
     assigned a value" can only be raised by a class that compiled and ran.
+
+    What is NOT a pass is anything that proves nothing ran. A rejected token
+    (401, 403) and a missing procedure were both counted as passes by the
+    catch-all "some other runtime error", which is the vacuous pass this module
+    exists to prevent. Not-found is matched by its code, not by 404: Vantiq
+    answers a missing resource with HTTP 400 (NR-33, `is_not_found`).
     """
     broken, tested, unverifiable = [], 0, []
     for svc in sorted(services):
@@ -215,8 +222,13 @@ def smoke(client, services):
         elif status == 200 or "has not been assigned a value" in low or \
                 "is required" in low:
             tested += 1
-        elif status in (0, 404):
-            unverifiable.append((svc, "%s could not be reached (status %s)"
+        elif status == 0:
+            unverifiable.append((svc, "%s could not be reached" % name))
+        elif status in (401, 403):
+            unverifiable.append((svc, "the token may not execute %s (status %s), so "
+                                      "nothing ran" % (name, status)))
+        elif is_not_found(status, body):
+            unverifiable.append((svc, "%s does not exist on the server (status %s)"
                                  % (name, status)))
         else:
             # Some other runtime error. The class ran to raise it, so assembly
@@ -225,9 +237,20 @@ def smoke(client, services):
     return broken, tested, unverifiable
 
 
-def run(repo, package, proc_dir=None, only=None, allow_drift=False):
+def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None):
+    """The whole pipeline. Returns the exit status: 0 only when every gate passed.
+
+    `client` is for tests; normally the VIA connection Claude Code uses in
+    `repo` is read and used.
+    """
     proc_dir = proc_dir or os.path.join(repo, "src", "procedures")
-    client = Client(repo=repo)
+    # Before any connection: a missing tree used to surface as a FileNotFoundError
+    # traceback from os.listdir, several frames from anything the user typed.
+    if not os.path.isdir(proc_dir):
+        print("no procedure tree at %s\npush reads <Service>/<name>.vail files from "
+              "src/procedures in the project" % proc_dir)
+        return 1
+    client = client or Client(repo=repo)
     print("push %s -> %s" % (os.path.relpath(proc_dir, repo), client.server))
     # A push WRITES, so this is where naming the connection matters most: it
     # lands in whatever namespace the token belongs to (DM-21, NR-51).
@@ -266,8 +289,8 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False):
         print("\n%sChanging a parameter list on a service with an explicit interface"
               % INDENT)
         print("%sreturns 200 and stops every procedure in that service from" % INDENT)
-        print("%scompiling. Re-run with allow_drift=True only if the interface is" % INDENT)
-        print("%sbeing updated in the same push." % INDENT)
+        print("%scompiling. If the change is intended, re-run with --allow-drift:" % INDENT)
+        print("%sthe push then rebuilds the interface from the pushed procedures." % INDENT)
         return 1
     if drift:
         print(INDENT + "drift: %d signature change(s), proceeding as asked" % len(drift))
@@ -284,10 +307,14 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False):
     for n, msg in failed:
         print("%s%sFAILED %s: %s" % (INDENT, INDENT, n, msg))
 
-    # 5. interfaces
+    # 5. interfaces. A rebuild the server refused used to be printed and then
+    # ignored, and the push could still exit 0.
+    rebuild_failed = []
     for svc, n, status in rebuild_interfaces(client, services):
         print("%sinterface %-28s %2d operations -> %s"
               % (INDENT, svc.split(".")[-1], n, status))
+        if not 200 <= (status or 0) < 300:
+            rebuild_failed.append(svc)
 
     # 6. vailErrors, both levels
     errs = client.vail_errors(package)
@@ -322,11 +349,6 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False):
     changed = sorted(k for k in set(before) & set(after) if before[k] != after[k])
     print("%schanged: %d resource(s)%s" % (INDENT, len(added) + len(changed),
                                            (", added %d" % len(added)) if added else ""))
-    return 0 if not failed else 1
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        print("usage: push.py <repo> <package> [Service ...]")
-        raise SystemExit(2)
-    sys.exit(run(sys.argv[1], sys.argv[2], only=set(sys.argv[3:]) or None))
+    for svc in rebuild_failed:
+        print("%s!! interface rebuild for %s was refused" % (INDENT, svc.split(".")[-1]))
+    return 0 if not (failed or rebuild_failed) else 1

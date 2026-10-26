@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """A position-preserving view of VAIL source with strings and comments blanked.
 
 Every static check in this harness needs the same thing first: to look at CODE
@@ -83,6 +85,7 @@ def line_of(text, offset):
 
 
 def line_text(text, offset):
+    """The stripped source line containing `offset`, to show beside a finding."""
     start = text.rfind("\n", 0, offset) + 1
     end = text.find("\n", offset)
     return text[start:end if end != -1 else len(text)].strip()

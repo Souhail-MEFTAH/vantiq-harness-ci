@@ -1,3 +1,5 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Static checks on a Vantiq-hosted console.
 
 These consoles ship as ONE self-contained HTML document, because the document
@@ -12,10 +14,9 @@ console renders something plausible while being wrong, so the failure reads as
 """
 import re
 
-from .source import line_of, line_text
+from .credentials import TOKEN_SHAPE
 from .lint import Finding
-
-TOKEN_SHAPE = re.compile(r"(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{43}=(?![A-Za-z0-9_\-=])")
+from .source import line_of, line_text
 
 
 def rule_hardcoded_endpoint(text):
@@ -217,6 +218,9 @@ HOUSE_RULES = [rule_em_dash]
 
 
 def check_page(text, house_style=False):
+    """Every console rule against one page's text; `house_style` adds the
+    house rules. Returns [Finding].
+    """
     out = []
     for rule in RULES + (HOUSE_RULES if house_style else []):
         out.extend(rule(text))
@@ -224,5 +228,6 @@ def check_page(text, house_style=False):
 
 
 def check_file(path, house_style=False):
+    """check_page on a file, read as UTF-8 with undecodable bytes replaced."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         return check_page(fh.read(), house_style)

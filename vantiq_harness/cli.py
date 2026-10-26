@@ -1,9 +1,11 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """vq: one entry point for the Vantiq harness.
 
     python vq.py check   <project> [package]   lint what is deployed
     python vq.py asset   <asset|workspace>     lint an assembly before publishing
     python vq.py ui      <project> [--house]   lint the console(s)
-    python vq.py push    <project> <package>   the full pipeline, with gates
+    python vq.py push    <project> <package> [--allow-drift]   the full pipeline, with gates
     python vq.py ops     <project> [package] [ReadModel ...]
     python vq.py health  <project> [package]   compile state, both levels
     python vq.py selftest                      prove the rules still hold
@@ -23,14 +25,13 @@ import os
 import sys
 
 from . import MIN_PYTHON, __version__
+from .client import (Client, VantiqError, describe_connection,
+                     find_connection)
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 # The directory holding the package: a checkout, or a project's vendored
 # tools/vharness. NOTES.md, learnings/, LICENSE and NOTICE live beside it.
 ROOT = os.path.dirname(PKG)
-
-from .client import (Client, VantiqError, describe_connection,
-                    find_connection)
 
 
 def discover_package(client):
@@ -70,6 +71,9 @@ def _client(project):
 
 
 def cmd_check(project, package=None):
+    """Lint the VAIL: the local src/procedures tree if there is one, otherwise
+    what is deployed under the package. Returns 1 if anything is found.
+    """
     import collections
     from .lint import check_namespace, check_tree
     c = _client(project)
@@ -80,11 +84,15 @@ def cmd_check(project, package=None):
     if os.path.isdir(tree):
         print("linting the source tree at src/procedures")
         res = check_tree(tree)
-        label = lambda k: os.path.basename(k)
+
+        def label(key):
+            return os.path.basename(key)
     else:
         print("no src/procedures; linting what is DEPLOYED in %s" % package)
         res = check_namespace(c, package)
-        label = lambda k: k.split(".", 3)[-1]
+
+        def label(key):
+            return key.split(".", 3)[-1]
     counts = collections.Counter(f.rule for fs in res.values() for f in fs)
     for key, fs in sorted(res.items()):
         for f in fs:
@@ -96,21 +104,17 @@ def cmd_check(project, package=None):
 
 
 def cmd_ui(project, *flags):
+    """Lint the hosted console files under `project`: .html and .js over 4 KB,
+    minified bundles skipped. `--house` adds the house-style rules.
+    """
     import collections
     from .uilint import check_file
     house = "--house" in flags
     found = []
-    for dirpath, dirs, files in os.walk(project):
-        dirs[:] = [d for d in dirs if d not in
-                   ("node_modules", ".git", "export", "archive", "__pycache__")]
-        for fn in files:
-            if fn.endswith((".html", ".js")) and "min." not in fn:
-                p = os.path.join(dirpath, fn)
-                if os.path.getsize(p) < 4000:
-                    continue
-                fs = check_file(p, house_style=house)
-                if fs:
-                    found.append((os.path.relpath(p, project), fs))
+    for p in console_files(project):
+        fs = check_file(p, house_style=house)
+        if fs:
+            found.append((os.path.relpath(p, project), fs))
     total = collections.Counter()
     for rel, fs in found:
         print("  %s" % rel)
@@ -122,12 +126,46 @@ def cmd_ui(project, *flags):
     return 1 if total else 0
 
 
-def cmd_push(project, package):
+def console_files(project):
+    """The .html and .js files `ui` lints: 4 KB or more, minified bundles skipped.
+
+    A bundle is `*.min.js` or `*-min.js`. The test used to be `"min." in name`,
+    which also skipped admin.html and terminal.js without saying so.
+    """
+    import re
+    out = []
+    for dirpath, dirs, files in os.walk(project):
+        dirs[:] = [d for d in dirs if d not in
+                   ("node_modules", ".git", "export", "archive", "__pycache__")]
+        for fn in sorted(files):
+            if not fn.endswith((".html", ".js")) or re.search(r"[.-]min\.(?:js|html)$", fn):
+                continue
+            path = os.path.join(dirpath, fn)
+            if os.path.getsize(path) >= 4000:
+                out.append(path)
+    return out
+
+
+def cmd_push(project, package, *flags):
+    """Push src/procedures to the namespace through every gate in push.run.
+
+    `--allow-drift` lets a push change a signature on a service that declares
+    its interface; the interface is rebuilt from the pushed procedures in the
+    same run. The drift gate's message names this flag, which until now
+    existed only as a keyword argument nobody on the command line could pass.
+    """
     from . import push
-    return push.run(project, package)
+    unknown = [f for f in flags if f != "--allow-drift"]
+    if unknown:
+        raise SystemExit("push takes one flag, --allow-drift; not %s" % ", ".join(unknown))
+    return push.run(project, package, allow_drift="--allow-drift" in flags)
 
 
 def cmd_ops(project, package=None, *models):
+    """What the named read models cost per day when a screen polls them.
+
+    With none named, guesses from the package's `get*` procedures.
+    """
     from . import opscheck
     c = _client(project)
     package = package or discover_package(c)
@@ -153,6 +191,11 @@ def _guess_read_models(client, package):
 
 
 def cmd_health(project, package=None):
+    """Compile state of the package, at procedure AND service level.
+
+    Returns 1 if anything will not compile. A clean result is not proof that
+    the services assemble; only executing one is (see push.smoke).
+    """
     c = _client(project)
     package = package or discover_package(c)
     errs = c.vail_errors(package)
@@ -189,6 +232,38 @@ LEGACY_FILES = ("assetcheck.py", "client.py", "hooks.py", "lint.py", "opscheck.p
                 "mine_sessions.py", "README.md", "EXTRACT-LEARNINGS.md")
 
 
+def _force_remove(func, path, _exc):
+    """shutil.rmtree's error handler: make the path and its parent writable, retry.
+
+    copytree copies each directory's attributes, and on Windows a folder in a
+    synced location such as OneDrive carries the read-only attribute, which
+    directory removal honours. So the second `init` on a project - every
+    upgrade - failed with "Access is denied" removing its own previous copy. On
+    POSIX the equivalent is a parent without its write bit.
+    """
+    import stat
+    for p in (os.path.dirname(path), path):
+        try:
+            os.chmod(p, stat.S_IRWXU)
+        except OSError:
+            pass
+    func(path)
+
+
+def _refuse_self_copy(dest):
+    """Stop a copy into the harness's own directory, before anything is deleted.
+
+    A copy first removes `<dest>/vantiq_harness`. With `dest` the directory the
+    harness runs from, that is the source itself: `vq.py package .` from a
+    checkout deleted the package, untracked files included, and then failed to
+    copy from it. `install` had its own guard; `package` had none.
+    """
+    here = os.path.normcase(os.path.realpath(ROOT))
+    there = os.path.normcase(os.path.realpath(dest))
+    if there == here or there.startswith(os.path.normcase(os.path.realpath(PKG)) + os.sep):
+        raise SystemExit("refusing to copy the harness into itself (%s)" % dest)
+
+
 def _copy_harness(dest, clean_legacy=False):
     """Copy the shipped harness into `dest`. Returns (files copied, files removed).
 
@@ -197,6 +272,17 @@ def _copy_harness(dest, clean_legacy=False):
     harness. `package` writes wherever it is told and must never delete there.
     """
     import shutil
+    # Refuse to make a copy that could not be redistributed or used. Apache-2.0
+    # requires LICENSE and NOTICE in every copy, and every rule cites an id in
+    # NOTES.md. A copy missing them - the package alone, lifted out of a
+    # checkout - is refused here rather than multiplied.
+    absent = [fn for fn in ("LICENSE", "NOTICE", "NOTES.md")
+              if not os.path.exists(os.path.join(ROOT, fn))]
+    if absent:
+        raise SystemExit("this copy of the harness is incomplete (no %s beside %s);\n"
+                         "copy from a checkout or a release archive instead"
+                         % (", ".join(absent), PKG))
+    _refuse_self_copy(dest)
     os.makedirs(dest, exist_ok=True)
     removed = 0
     if clean_legacy:
@@ -207,7 +293,10 @@ def _copy_harness(dest, clean_legacy=False):
                 removed += 1
     target = os.path.join(dest, "vantiq_harness")
     if os.path.isdir(target):
-        shutil.rmtree(target)
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target, onexc=_force_remove)
+        else:
+            shutil.rmtree(target, onerror=_force_remove)
     shutil.copytree(PKG, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     copied = sum(len(files) for _dir, _sub, files in os.walk(target))
     for fn in SHIPPED_FILES:
@@ -390,6 +479,8 @@ def cmd_asset(path, *flags):
     import collections
     from .assetcheck import check_asset, check_workspace, find_project
 
+    if not os.path.isdir(path):
+        raise SystemExit("no such directory: %s" % path)
     if find_project(path)[1] is not None:
         name = os.path.basename(os.path.abspath(path))
         res = {name: check_asset(path)[1]}
