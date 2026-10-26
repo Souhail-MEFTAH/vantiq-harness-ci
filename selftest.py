@@ -7,6 +7,9 @@ with the near-miss that must stay quiet.
 Run: python selftest.py
 """
 import io
+import copy
+import shutil
+import tempfile
 import os
 import sys
 
@@ -676,6 +679,56 @@ def blanking_cases():
     return out
 
 
+# --- 1.45: an unqualified system resource compiles and fails at runtime -----
+
+CASES.append(("SELECT FROM llms, unqualified (AR-F08)", """
+var l = SELECT ONE FROM llms WHERE name == "x"
+return l
+""", "unqualified-system-resource", True))
+
+CASES.append(("the same SELECT, qualified", """
+var l = SELECT ONE FROM system.llms WHERE name == "x"
+return l
+""", "unqualified-system-resource", False))
+
+CASES.append(("a fully qualified user type is not a system resource", """
+var r = SELECT ONE FROM com.acme.notify.DeliveryLog WHERE id == "x"
+return r
+""", "unqualified-system-resource", False))
+
+CASES.append(("UPSERT mcpservers, unqualified", """
+UPSERT mcpservers({name: "s"})
+return 1
+""", "unqualified-system-resource", True))
+
+CASES.append(("DELETE system.mcpservers is left alone", """
+DELETE system.mcpservers WHERE name == "s"
+return 1
+""", "unqualified-system-resource", False))
+
+# --- 1.45: a null field in an MCP server definition -------------------------
+
+CASES.append(("a null field written into an MCP server (AR-B05)", """
+var def = {name: "s", toolPrefix: null}
+UPSERT system.mcpservers(def)
+return 1
+""", "mcpserver-null", True))
+
+CASES.append(("an == null comparison in the same file is not a null field", """
+var def = {name: "s"}
+if (def.name == null) {
+    def.name = "fallback"
+}
+UPSERT system.mcpservers(def)
+return 1
+""", "mcpserver-null", False))
+
+CASES.append(("a null field in a file that writes no MCP server", """
+var def = {name: "s", toolPrefix: null}
+return def
+""", "mcpserver-null", False))
+
+
 def cross_file_case():
     files = {
         "src/procedures/Simulation/profileCatalog.vail":
@@ -727,6 +780,42 @@ def cross_file_case():
                 not any("split" in p for p in hits)))
     out.append(("chaining onto a builtin that is not a known procedure is not",
                 not any("plain" in p for p in hits)))
+    # AR-B7, 1.45: two private procedures of one service nested in one
+    # expression. The controls that matter are the negatives - the same
+    # nesting where one of them is public is legal, and so is nesting across
+    # services.
+    nested = {
+        "procedures/com/acme/notify/Hub_attempt.vail":
+            "package com.acme.notify\n\n"
+            "PRIVATE STATELESS PROCEDURE Hub.attempt(x Object): Object\n\nreturn x\n",
+        "procedures/com/acme/notify/Hub_summarize.vail":
+            "package com.acme.notify\n\n"
+            "PRIVATE STATELESS PROCEDURE Hub.summarize(x Object): Object\n\nreturn x\n",
+        "procedures/com/acme/notify/Hub_report.vail":
+            "package com.acme.notify\n\n"
+            "STATELESS PROCEDURE Hub.report(x Object): Object\n\nreturn x\n",
+        "procedures/com/acme/notify/Hub_send.vail":
+            "package com.acme.notify\n\n"
+            "STATELESS PROCEDURE Hub.send(x Object): Object\n\n"
+            "return Hub.summarize(Hub.attempt(x))\n",
+        "procedures/com/acme/notify/Hub_sendOk.vail":
+            "package com.acme.notify\n\n"
+            "STATELESS PROCEDURE Hub.sendOk(x Object): Object\n\n"
+            "var r = Hub.attempt(x)\nreturn Hub.summarize(r)\n",
+        "procedures/com/acme/notify/Hub_sendPublic.vail":
+            "package com.acme.notify\n\n"
+            "STATELESS PROCEDURE Hub.sendPublic(x Object): Object\n\n"
+            "return Hub.report(Hub.attempt(x))\n",
+    }
+    nf = [(p, f) for p, f in cross_file(nested) if f.rule == "nested-private-call"]
+    flagged = set(os.path.basename(p) for p, _f in nf)
+    out.append(("two private calls nested in one expression are flagged (AR-B07)",
+                "Hub_send.vail" in flagged))
+    out.append(("the same pair in two statements is not flagged",
+                "Hub_sendOk.vail" not in flagged))
+    out.append(("nesting a private call inside a PUBLIC one is not flagged",
+                "Hub_sendPublic.vail" not in flagged))
+
     return out
 
 
@@ -933,6 +1022,65 @@ def tree_cases():
             ("a GENERATED -- DO NOT EDIT file is not linted at all",
              "Agent_a2a_bridge.vail" not in rules),
         ]
+
+        # AR-N08 against PS-02, settled at tree level. A packaged rule
+        # binding "/topics/retry" really binds /<package>/retry, which is a
+        # defect only if nobody publishes there. The shipped asset that does
+        # this publishes to the qualified path, and the single-file version
+        # of the rule flagged it: a rule firing on working code.
+        topic_root = tempfile.mkdtemp()
+        try:
+            def wt(rel, lines):
+                path = os.path.join(topic_root, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                io.open(path, "w", encoding="utf-8").write("\n".join(lines))
+
+            retry_rule = ["package com.acme.notify.Hub", "", "RULE RetryDue",
+                          'WHEN EVENT OCCURS ON "/topics/retry" AS retryEvent',
+                          "", "var id = retryEvent.value.deliveryId", ""]
+            publisher = ["package com.acme.notify", "",
+                         "PRIVATE STATELESS PROCEDURE Hub.attempt(id String): Object",
+                         "",
+                         'PUBLISH {deliveryId: id} TO TOPIC "/com.acme.notify.Hub/retry'
+                         '" SCHEDULE {interval: 30000}',
+                         "return {ok: true}", ""]
+            wt(os.path.join("rules", "com", "acme", "notify", "Hub",
+                            "RetryDue.vail"), retry_rule)
+            pub_path = os.path.join("procedures", "com", "acme", "notify",
+                                    "Hub_attempt.vail")
+            wt(pub_path, publisher)
+            out.append((
+                "a packaged rule whose qualified topic IS published is not flagged",
+                not any(f.rule == "rule-topic-package"
+                        for fs in check_tree(topic_root).values() for f in fs)))
+
+            os.remove(os.path.join(topic_root, pub_path))
+            flagged = [f for fs in check_tree(topic_root).values() for f in fs
+                       if f.rule == "rule-topic-package"]
+            out.append(("the same rule with nothing publishing there is flagged",
+                        len(flagged) == 1 and flagged[0].note == "AR-N08"))
+            out.append(("and it names the path the binding actually moved to",
+                        bool(flagged)
+                        and "/com.acme.notify.Hub/retry" in flagged[0].message))
+
+            # PS-02's own input: not a /topics/ path, so the package is
+            # prepended whole and the binding resolves to nothing. No
+            # publisher makes that correct, so suppression must not reach it.
+            wt(os.path.join("rules", "com", "acme", "eda", "SimTick.vail"),
+               ["package demo.eda", "", "RULE SimTick",
+                'WHEN EVENT OCCURS ON "/demo/eda/simTick" AS event',
+                "", "var v = event.value", ""])
+            wt(os.path.join("procedures", "com", "acme", "eda", "Sim_emit.vail"),
+               ["package demo.eda", "",
+                "STATELESS PROCEDURE Sim.emit(): Object", "",
+                'PUBLISH {t: 1} TO TOPIC "/demo.eda/demo/eda/simTick"',
+                "return {ok: true}", ""])
+            ps02 = [f for fs in check_tree(topic_root).values() for f in fs
+                    if f.rule == "rule-topic-package" and f.note == "PS-02"]
+            out.append(("a non-/topics path is still flagged, publisher or not",
+                        len(ps02) == 1))
+        finally:
+            shutil.rmtree(topic_root, ignore_errors=True)
         return out
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -1394,6 +1542,203 @@ def citation_cases():
     ]
 
 
+def asset_cases():
+    """Every assetcheck rule, proved to fire and proved not to over-fire.
+
+    These are the install-time and configuration-time traps found on
+    1.45.0-SNAPSHOT while publishing five assets through a catalog. They are
+    worth controls of their own because an assembly that saves clean can still
+    fail in a CONSUMER's namespace, which is the one place the author cannot
+    look - and the first run of these rules against the real corpus produced
+    two false positives (an LLM written `/system.llms/...` read as an
+    unvisible kind, and healthCheck demanded on every visible service rather
+    than one), so the over-fire cases below are not hypothetical.
+    """
+    import assetcheck
+    clean = {
+        "name": "com.vantiq.accel.demo.Thing",
+        "isAssembly": True,
+        "options": {"description": "Thing: does a thing. Set apiKeySecret. Version 1.0.0"},
+        "ars_properties": {"importedProject": True, "accelVersion": "1.0.0", "tags": "#x"},
+        "resources": [
+            {"resourceReference": "/services/com.vantiq.accel.demo.Thing"},
+            {"resourceReference": "/procedures/com.vantiq.accel.demo.Thing.healthCheck"},
+            {"resourceReference": "/documents/com/vantiq/accel/demo/Thing/README.md"}],
+        "visibleResources": [
+            {"resourceReference": "/services/com.vantiq.accel.demo.Thing"},
+            {"resourceReference": "/system.llms/com.vantiq.accel.ai.Generative"},
+            {"resourceReference": "/documents/com/vantiq/accel/demo/Thing/README.md"}],
+        "configurationProperties": {
+            "apiKeySecret": {"type": "Secret", "required": True, "description": "the key"}},
+        "configurationMappings": {
+            "apiKeySecret": [{"resource": "llms", "resourceId": "com.vantiq.accel.ai.Generative",
+                              "property": "config.apiKeySecret"}]},
+    }
+    ctx = {"procedures": {"com.vantiq.accel.demo.Thing.healthCheck":
+                          "procedures/com/vantiq/accel/demo/Thing_healthCheck.vail"},
+           "interfaces": {"com.vantiq.accel.demo.Thing": ["healthCheck", "doThing"]}}
+
+    def with_(**kw):
+        out = copy.deepcopy(clean)
+        out.update(kw)
+        return out
+
+    def plus(ref, field="resources", **extra):
+        out = copy.deepcopy(clean)
+        entry = {"resourceReference": ref}
+        entry.update(extra)
+        out[field] = out[field] + [entry]
+        return out
+
+    def tagged(tags, **kw):
+        out = copy.deepcopy(clean)
+        out["ars_properties"] = dict(out["ars_properties"], tags=tags)
+        out.update(kw)
+        return out
+
+    def without(section, key):
+        out = copy.deepcopy(clean)
+        del out[section][key]
+        return out
+
+    def prop(name, spec):
+        out = copy.deepcopy(clean)
+        out["configurationProperties"] = dict(out["configurationProperties"], **{name: spec})
+        return out
+
+    def ifaces(mapping):
+        return {"procedures": ctx["procedures"], "interfaces": mapping}
+
+    cases = [
+        ("a clean assembly is clean", clean, ctx, None),
+        ("the IDE dropped importedProject (AR-F18)",
+         without("ars_properties", "importedProject"), ctx, "imported-project"),
+        ("accelVersion is not semver",
+         with_(ars_properties=dict(clean["ars_properties"], accelVersion="1.0")), ctx,
+         "accel-version"),
+        ("the catalog description states no version",
+         with_(options={"description": "Thing: does a thing."}), ctx, "accel-version"),
+        ("description and accelVersion disagree",
+         with_(options={"description": "Thing. Version 2.0.0"}), ctx, "accel-version"),
+        ("an MCP server in resources fails every install (AR-B03)",
+         plus("/system.mcpservers/com.vantiq.accel.demo.Server"), ctx, "mcpserver-in-assembly"),
+        ("an MCP server in visibleResources, unqualified spelling",
+         plus("/mcpservers/com.vantiq.accel.demo.Server", "visibleResources"), ctx,
+         "mcpserver-in-assembly"),
+        ("a source cannot be made visible (AR-F16)",
+         plus("/sources/com.vantiq.accel.demo.Channel", "visibleResources"), ctx, "visible-kind"),
+        ("an LLM CAN be visible, in either spelling",
+         plus("/llms/com.vantiq.accel.ai.Embedding", "visibleResources"), ctx, None),
+        ("no README in visibleResources", with_(visibleResources=[
+            {"resourceReference": "/services/com.vantiq.accel.demo.Thing"}]), ctx,
+         "readme-visible"),
+        ("no visible service carries healthCheck",
+         clean, ifaces({"com.vantiq.accel.demo.Thing": ["doThing"]}), "healthcheck"),
+        ("one service carries it and the agents need not",
+         clean, ifaces({"com.vantiq.accel.demo.Thing": ["healthCheck"],
+                        "com.vantiq.accel.demo.Agent": ["handleRequest"]}), None),
+        ("a service not in this export is not judged",
+         clean, ifaces({}), None),
+        ("a procedure in the export is not listed in resources", clean,
+         {"procedures": dict(ctx["procedures"],
+                             **{"com.vantiq.accel.demo.Thing.send": "p/Thing_send.vail"}),
+          "interfaces": ctx["interfaces"]}, "procedure-listed"),
+        ("a generated <Service>.js is listed",
+         plus("/documents/com.vantiq.accel.demo.Thing.js"), ctx, "generated-listed"),
+        ("a generated PartitionedState type is listed",
+         plus("/types/com.vantiq.accel.demo.Agent.PartitionedState"), ctx, "generated-listed"),
+        # The IDE adds `<Service>.js` itself and marks it. Those entries are
+        # kept: VIA's project payload has to round-trip, the IDE puts the entry
+        # back on the next open, and in the consumer namespace every `.js`
+        # document is regenerated whether or not a project listed one. The
+        # first version of this rule told the asset team to delete two, which
+        # contradicted the imported-project rule.
+        ("an IDE-added entry flagged isGenerated is kept",
+         plus("/documents/com.vantiq.accel.demo.Thing.js", isGenerated=True,
+              name="com.vantiq.accel.demo.Thing.js", type=19), ctx, None),
+        ("a flagged PartitionedState type is kept too",
+         plus("/types/com.vantiq.accel.demo.Agent.PartitionedState", isGenerated=True),
+         ctx, None),
+        # `#test` buys exemption from what a consumer receives, and nothing
+        # else. The fixture that asked for this exemption exists to be
+        # installed over and over, so an install blocker in it is the last
+        # thing that should be silenced.
+        ("a #test fixture owes nobody a README or a healthCheck",
+         tagged("#accelerator\n#mcp\n#test", visibleResources=[
+             {"resourceReference": "/services/com.vantiq.accel.demo.Thing"}]),
+         ifaces({"com.vantiq.accel.demo.Thing": ["doThing"]}), None),
+        ("a #test tag as a list is read the same way",
+         tagged(["#test"], visibleResources=[
+             {"resourceReference": "/services/com.vantiq.accel.demo.Thing"}]),
+         ifaces({"com.vantiq.accel.demo.Thing": ["doThing"]}), None),
+        ("a #test fixture still cannot contain an MCP server (AR-B03)",
+         tagged("#test", resources=clean["resources"] + [
+             {"resourceReference": "/system.mcpservers/com.vantiq.accel.demo.Server"}]),
+         ctx, "mcpserver-in-assembly"),
+        # The exemption is an exact tag, not a prefix: `#testing` is a feature
+        # tag and keeps every rule.
+        ("#testing is not #test, so the README rule still applies",
+         tagged("#testing", visibleResources=[
+             {"resourceReference": "/services/com.vantiq.accel.demo.Thing"}]),
+         ifaces({"com.vantiq.accel.demo.Thing": ["healthCheck"]}), "readme-visible"),
+        ("required: true AND a default",
+         prop("mode", {"type": "String", "required": True, "default": "fast",
+                       "description": "d"}), ctx, "config-shape"),
+        ("neither required nor a default (AR-N13)",
+         prop("mode", {"type": "String", "description": "d"}), ctx, "config-shape"),
+        ("a configuration property with no description",
+         prop("mode", {"type": "String", "default": "fast"}), ctx, "config-shape"),
+        ("a configuration property that is not camelCase",
+         prop("Mode", {"type": "String", "default": "f", "description": "d"}), ctx,
+         "config-shape"),
+        ("a mapping for a property nobody declared", with_(
+            configurationMappings=dict(clean["configurationMappings"],
+                                       retries=[{"resource": "procedures", "resourceId": "x",
+                                                 "property": "retries"}])), ctx,
+         "mapping-orphan"),
+        ("a Secret mapped straight at a source credential (AR-N01)", with_(
+            configurationMappings={"apiKeySecret": [
+                {"resource": "sources", "resourceId": "com.vantiq.accel.demo.Channel",
+                 "property": "config.password"}]}), ctx, "secret-to-source"),
+        ("the same mapping, with the customGenerationProcedure that fixes it", with_(
+            customGenerationProcedure="com.vantiq.accel.demo.ThingAssembly.generateResourceConfigs",
+            configurationMappings={"apiKeySecret": [
+                {"resource": "sources", "resourceId": "com.vantiq.accel.demo.Channel",
+                 "property": "config.password"}]}), ctx, None),
+        ("an LLM's apiKeySecret takes the bare name, so it is not flagged",
+         clean, ctx, None),
+    ]
+    for label, proj, context, expect in cases:
+        found = assetcheck.check_project(proj, context)
+        rules = sorted(set(f.rule for f in found))
+        if expect is None:
+            yield label, not found
+        else:
+            yield label, (rules == [expect])
+
+    # A rule whose reason is not written down gets deleted the first time it is
+    # inconvenient. Every asset finding carries the id of the 1.45 observation
+    # that earned it.
+    uncited = []
+    for rule in assetcheck.RULES:
+        for proj, context in (({"isAssembly": True}, {"procedures": {}, "interfaces": {}}),
+                              (clean, ctx)):
+            for f in rule(proj, context):
+                if not f.note:
+                    uncited.append("%s/%s" % (rule.__name__, f.rule))
+    yield "every asset finding cites the 1.45 id that earned it", not uncited
+
+    # A folder with no project definition cannot fail to install, so it is not
+    # a finding. Four of the eight folders in the real workspace are like this.
+    tmp = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(tmp, "documents"))
+        path, found = assetcheck.check_asset(tmp)
+        yield "a folder with no assembly definition is silent", (path is None and not found)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     failures = 0
     print("rule cases")
@@ -1426,6 +1771,7 @@ def main():
                       ("tree layouts", tree_cases),
                       ("VIA connection", connection_cases),
                       ("hooks", hook_cases),
+                      ("assets", asset_cases),
                       ("copies", copy_cases),
                       ("REST traps", client_cases),
                       ("scheduled events", ops_cases),

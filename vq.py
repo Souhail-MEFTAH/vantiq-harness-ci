@@ -1,6 +1,7 @@
 """vq: one entry point for the Vantiq harness.
 
     python vq.py check   <project> [package]   lint what is deployed
+    python vq.py asset   <asset|workspace>     lint an assembly before publishing
     python vq.py ui      <project> [--house]   lint the console(s)
     python vq.py push    <project> <package>   the full pipeline, with gates
     python vq.py ops     <project> [package] [ReadModel ...]
@@ -354,6 +355,47 @@ def cmd_hooks(project, state="on"):
     return 0 if (ok or state == "off") else 1
 
 
+def cmd_asset(path, *flags):
+    """Lint a reusable asset - an assembly - in export form, before publishing.
+
+    This is the install-time half. `check` asks whether the VAIL compiles;
+    this asks whether the assembly installs into somebody else's namespace and
+    can be configured once it is there. Every rule comes from a failure
+    observed on 1.45 while publishing five assets through a catalog, and none
+    of them needs a connection: the export form on disk is enough, which means
+    it runs in review and in CI as well as in a session.
+    """
+    import collections
+    from assetcheck import check_asset, check_workspace, find_project
+
+    if find_project(path)[1] is not None:
+        name = os.path.basename(os.path.abspath(path))
+        res = {name: check_asset(path)[1]}
+        res = {k: v for k, v in res.items() if v}
+        scanned = 1
+    else:
+        res = check_workspace(path)
+        scanned = sum(1 for d in sorted(os.listdir(path))
+                      if os.path.isdir(os.path.join(path, d))
+                      and not d.startswith(".")
+                      and find_project(os.path.join(path, d))[1] is not None)
+        if not scanned:
+            raise SystemExit("no assembly definition under %s; expected an export "
+                             "tree with projects/<name>.json" % path)
+    counts = collections.Counter(f.rule for fs in res.values() for f in fs)
+    for asset, fs in sorted(res.items()):
+        print("  %s" % asset)
+        for f in fs:
+            note = (" [note %s]" % f.note) if f.note else ""
+            print("    %-24s%s\n      %s" % (f.rule, note, f.message))
+            if f.snippet:
+                print("      %s" % f.snippet[:110])
+    print("\n%d assembl%s checked; %s"
+          % (scanned, "y" if scanned == 1 else "ies",
+             dict(counts) if counts else "clean"))
+    return 1 if counts else 0
+
+
 def cmd_install(project):
     """Copy the harness into a project that has never seen it."""
     import shutil
@@ -409,7 +451,7 @@ def cmd_package(dest):
     print("  left behind (this repo only): %s" % ", ".join(left))
     print("")
     print("for the recipient:")
-    print("  python vq.py selftest              # 172 assertions, proves the rules hold")
+    print("  python vq.py selftest              # 219 assertions, proves the rules hold")
     print("  python vq.py check <project>       # a folder where Claude Code uses VIA")
     print("")
     print("Requires Python 3.6+ and nothing else. No third-party packages.")
@@ -418,7 +460,7 @@ def cmd_package(dest):
 
 COMMANDS = {"package": cmd_package, "check": cmd_check, "ui": cmd_ui, "push": cmd_push, "ops": cmd_ops,
             "health": cmd_health, "selftest": cmd_selftest, "install": cmd_install,
-            "init": cmd_init, "hooks": cmd_hooks}
+            "init": cmd_init, "hooks": cmd_hooks, "asset": cmd_asset}
 
 
 def main(argv):

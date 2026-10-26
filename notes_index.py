@@ -5,7 +5,7 @@ that nobody reads together. This indexes three of them:
 
   Supply Chain Mgt/docs/platform-notes.md   platform notes, as SC- ids
   Defense/README.md, section 13             a defect log, as DF- ids
-  learnings/VANTIQ-LEARNINGS-*.md           the pooled corpus: DM-, NC-, NR-, PS-
+  learnings/VANTIQ-LEARNINGS-*.md           the pooled corpus: AR-, DM-, NC-, NR-, PS-
 
 The Logistics demo's README keeps an earlier defect log in prose, which the
 platform notes describe themselves as additions to. It is not indexed.
@@ -132,6 +132,24 @@ COVERAGE = {
 POOLED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "learnings")
 
 POOLED_COVERAGE = {
+    # --- assetcheck: the 1.45 asset-reusability corpus ----------------------
+    # Pooled from a parallel test of five assets published through a catalog on
+    # 1.45.0-SNAPSHOT. `assetcheck` is the install-time layer: these are
+    # failures that reach a CONSUMER's namespace, where the author cannot look.
+    "AR-B03": ("assetcheck", "mcpserver-in-assembly"),
+    "AR-F07": ("assetcheck", "mapping-orphan"),
+    "AR-F15": ("assetcheck", "healthCheck, never a plain select"),
+    "AR-F16": ("assetcheck", "visible-kind"),
+    "AR-F18": ("assetcheck", "imported-project"),
+    "AR-A04": ("assetcheck", "generated-listed"),
+    "AR-N01": ("assetcheck", "secret-to-source"),
+    "AR-N13": ("assetcheck", "config-shape + healthcheck"),
+    "AR-S03": ("assetcheck", "procedure-listed + readme-visible"),
+    "AR-S08": ("assetcheck", "accel-version"),
+    "AR-B05": ("lint", "mcpserver-null"),
+    "AR-B07": ("lint", "nested-private-call"),
+    "AR-F08": ("lint", "unqualified-system-resource"),
+    "AR-N08": ("lint", "rule-topic-package, refining PS-02"),
     # --- lint ---------------------------------------------------------------
     "NR-03": ("lint", "chained-procedure-call"),
     "NR-05": ("lint", "reserved-var"),

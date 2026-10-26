@@ -10,6 +10,14 @@ reconciled them; the shape is fixed so they merge without anyone having to.
 | `VANTIQ-LEARNINGS-NR.md` | 54 | `NR-nn` | VAIL semantics, REST and MCP shapes, GenAI flows |
 | `VANTIQ-LEARNINGS-PS.md` | 24 | `PS-nn` | service interfaces, scheduled events, EDA wiring |
 | `VANTIQ-LEARNINGS-NC.md` | 11 | `NC-nn` | VAIL grammar the bundled docs get wrong |
+| `VANTIQ-LEARNINGS-AR.md` | 14 | `AR-Bnn`, `AR-Fnn`, `AR-Nnn`, `AR-Ann`, `AR-Snn` | assemblies, catalog install and configuration, MCP servers |
+
+`VANTIQ-LEARNINGS-AR.md` is the one file not produced that way. It was pooled
+from a parallel test that published five assets through a catalog, so its ids
+keep that corpus's own letters: `B` for its bugs, `F` for confirmed behaviour,
+`N`/`A` for a particular asset's notes, `S` for an asset standard that exists
+because of one of them. It also documents a build that is not released, which
+is called out at the top of the file: read that before publishing it anywhere.
 
 Files are named for the id prefix their entries use rather than for their
 author. That is deliberate for a public repository: the people who wrote these

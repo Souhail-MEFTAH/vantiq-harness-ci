@@ -12,17 +12,38 @@ Claude verify by calling what it built rather than by reading a status code, and
 carries the platform behaviours that explain why something that should work does
 not.
 
+On 1.45, VIA itself started saying the first half of that. Every procedure
+upsert comes back with a `responseNotes` reminder to read the service's
+`vailErrors` and then stop and ask about runtime verification, so *telling*
+Claude to check is no longer this harness's job. What VIA still does not do is
+perform the check, lint anything, run anything, or know anything about the thing
+you are shipping. So the harness is three layers, and only the first two were
+ever about one procedure:
+
+| | question | where |
+|---|---|---|
+| compile truth | does what was just written compile, at both levels? | `hooks.py`, `vq.py health` |
+| runtime truth | does it do anything when called? | `vq.py push` smoke gate |
+| **install truth** | does this **assembly** install, and can it be configured, in a namespace you do not control? | `vq.py asset` |
+
+The third layer is the one partners ship through, and the failures there are not
+VAIL syntax: an MCP server inside an assembly kills the install outright, a
+Secret mapped straight at a source credential is rejected by the source, a plain
+`select` of a configured resource shows the *author's* value rather than the
+consumer's, and install never checks that the Secret it needs exists.
+
 It was assembled from what seven flagship demos built with Claude Code on VIA cost
 us to learn, and from what four professional-services developers found when they
 audited their own Claude Code sessions for the same thing.
 
-**223 recorded behaviours, 76 of them enforced by a check.** See `NOTES.md`,
+**237 recorded behaviours, 90 of them enforced by a check.** See `NOTES.md`,
 which is generated and lists the other 147 honestly rather than implying
 coverage.
 
 > Not an official Vantiq release, and not endorsed by or affiliated with Vantiq
 > as a product. This is field notes: what a handful of developers observed on
-> specific versions (mostly 1.43.x and 1.44.x) while building on the platform,
+> specific versions (mostly 1.43.x and 1.44.x, plus a 1.45 pre-release build)
+> while building on the platform,
 > with the evidence attached so you can judge each claim yourself. Behaviour
 > changes between versions, several entries say so about themselves, and an
 > entry marked `unverified` means its author could not point at the failure.
@@ -233,7 +254,7 @@ first three had missed.
 ### Running the tool on itself
 
 ```bash
-python selftest.py                      # 172 assertions, run after any rule change
+python selftest.py                      # 219 assertions, run after any rule change
 python notes_index.py                   # maintainers: regenerate NOTES.md
 python vq.py install <project>          # vendor into a project's tools/vharness
 python vq.py hooks <project> off        # remove the Claude Code hooks
@@ -250,15 +271,16 @@ check_namespace(Client(repo="<project>"), "com.example.app")
 
 | Module | What it does |
 |---|---|
-| `vq.py` | The one entry point: `init`, `check`, `health`, `ops`, `push`, `ui`, `hooks`, `selftest`, `install`, `package`. |
+| `vq.py` | The one entry point: `init`, `check`, `asset`, `health`, `ops`, `push`, `ui`, `hooks`, `selftest`, `install`, `package`. |
 | `hooks.py` | The Claude Code hooks: read back every VIA write of VAIL as it happens, and check the session's writes compile before it ends. Read-only. |
 | `source.py` | Position-preserving view with strings and comments blanked. Everything else builds on it. |
-| `lint.py` | 29 static rules on VAIL, one per trap that has actually cost us. Reads a source tree **or a live namespace**. |
+| `lint.py` | 31 static rules on VAIL, one per trap that has actually cost us. Reads a source tree **or a live namespace**. |
+| `assetcheck.py` | 11 static rules on an **assembly** in export form: what fails at install or configuration time, in a namespace you cannot look inside. No connection needed. |
 | `uilint.py` | 7 rules on a hosted console, all of them defects that shipped. |
 | `client.py` | Finds the VIA connection the way Claude Code does, at local, project or user scope. Treats an error inside a 200 as an error, and knows the paths that look plausible and are wrong. |
 | `push.py` | lint, snapshot, drift, push, interface, vailErrors, smoke, report. |
 | `opscheck.py` | What a screen costs per poll, and per day with nobody watching. Also what is scheduled, and what it is firing into. |
-| `selftest.py` | Proves every rule fires on the real failure and stays quiet on the near-miss. 172 assertions. |
+| `selftest.py` | Proves every rule fires on the real failure and stays quiet on the near-miss. 219 assertions. |
 | `notes_index.py` | Builds `NOTES.md` from the demo series and from `learnings/`. Maintainers only: it needs the demo-series documents. |
 | `mine_sessions.py` | Walks your own Claude Code history for candidate learnings, redacts credentials, and prints a census of the ones it found. |
 | `learnings/` | The pooled corpus: one file per contributor, named by initials, produced with `EXTRACT-LEARNINGS.md`. |
@@ -359,7 +381,7 @@ disk, not yet re-run against a live namespace.
 
 **What is deliberately left behind.** `notes_index.py` rebuilds `NOTES.md` from
 documents only the maintainer has, and refuses rather than write a truncated
-file. `NOTES.md` itself ships, because the 223 recorded behaviours are the most
+file. `NOTES.md` itself ships, because the 237 recorded behaviours are the most
 portable thing here, and so does `learnings/`, so every entry id a rule cites
 can be looked up.
 
@@ -385,10 +407,22 @@ down gets deleted the first time it is inconvenient.
 - It only uses a token that sits in Claude Code's MCP configuration, as an
   `Authorization` header on the VIA connection. A connection without one gets an
   error naming where it looked, never a guess.
-- Of the 223 recorded behaviours, 43 are conventions that cannot be detected
+- Of the 237 recorded behaviours, 43 are conventions that cannot be detected
   statically and 104 more have not been triaged. `NOTES.md` lists both honestly
   rather than implying coverage: 76 enforced is a third of them, not most.
 - `opscheck` measures; it does not tune. The levers are a judgement call.
+- `vq.py asset` reads the export form on disk. It does not install anything, so
+  it cannot tell you that an assembly installs - only that the things which are
+  known to break an install are absent. The gate that would prove it (publish,
+  install into a clean consumer namespace, call `healthCheck`) writes to two
+  namespaces, and one of them has to be created by a person, so it is not here.
+- The 1.45 half of `NOTES.md` (`AR-` ids) is one build on one host over two
+  days, and several of its entries are defects, so that behaviour is expected to
+  move. The entries say so individually.
+- The harness still cannot name the platform version it is pointed at. VIA's
+  `whoami` tool reports `buildInfo.version`, and VAIL has `Context.buildInfo`,
+  but neither has a REST path the harness could use without executing something,
+  and a plain GET of the resource does not perform the operation.
 - The hooks check that what Claude writes **compiles**, not that it **works**:
   they never execute anything, because running a procedure can have side effects
   and a hook must not. They also cannot check a VIA update addressed by a query

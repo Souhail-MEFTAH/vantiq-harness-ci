@@ -584,21 +584,34 @@ _TOPIC_LITERAL = re.compile(r"\"(/[\w./-]+)\"")
 
 
 def rule_topic_package(text, code, ctx):
-    """A `package` line in a topic-triggered RULE corrupts the event binding.
+    """A `package` line in a topic-triggered RULE moves the event binding.
 
-    PS-02, cost hours. The rule compiles, never fires, and nothing points at the
-    package line: the stored rule carries
-    `{"code":"io.vantiq.rulemgr.vail.resource.unrecognized","message":"The
-    resource associated with the event binding '/demo/eda/simTick' is not
-    recognized."}` and the internal WHEN-path has been rewritten to
-    `/demo.eda/demo/eda/simTick` - the package prepended to the topic.
+    Two entries, two different inputs, and both are right:
 
-    Service-event-triggered rules are unaffected, so only a slash-leading path
-    is flagged. The fix is to create the rule with no package line at all.
+      * PS-02, cost hours: a path that is NOT `/topics/...` has the package
+        prepended whole. `/demo/eda/simTick` in package `demo.eda` became
+        `/demo.eda/demo/eda/simTick`, and the stored rule carries
+        `{"code":"io.vantiq.rulemgr.vail.resource.unrecognized","message":"The
+        resource associated with the event binding '/demo/eda/simTick' is not
+        recognized."}`. There is no topic at the rewritten path, so the rule
+        compiles, never fires, and nothing points at the package line.
+      * AR-N08, on 1.45: `"/topics/<name>"` - the documented form - has the
+        `/topics/` prefix REPLACED by the package, so the rule binds to
+        `/<package>/<name>`. That is survivable, and a shipped asset survives
+        it: its rule declares `package com.vantiq.accel.notify.Hub` and binds
+        `"/topics/retry"`, and its procedure publishes to
+        `"/com.vantiq.accel.notify.Hub/retry"`. The rule fires.
+
+    So the `/topics/` form is reported as a binding that MOVED, and `check_tree`
+    drops it when something in the tree publishes to the qualified path. This
+    matters more than it looks: the old single claim flagged that working asset,
+    and a rule that flags working code is the one failure this harness cannot
+    afford. Service-event-triggered rules are unaffected either way, so only a
+    slash-leading path is considered.
     """
     if not _is_rule(code):
         return []
-    pkg = re.search(r"^\s*package\s+[\w.]+", code, re.M)
+    pkg = re.search(r"^\s*package\s+([\w.]+)", code, re.M)
     if not pkg:
         return []
     out = []
@@ -607,13 +620,28 @@ def rule_topic_package(text, code, ctx):
         topic = _TOPIC_LITERAL.search(m.group(1))
         if not topic:
             continue
-        out.append(Finding(
-            "rule-topic-package", line_of(text, pkg.start()),
-            "this rule binds to topic `%s` and declares a package; the package "
-            "is prepended to the WHEN path, the binding stops matching, and the "
-            "rule silently never fires. Create topic-triggered rules with no "
-            "package line." % topic.group(1),
-            line_text(text, pkg.start()), note="PS-02"))
+        path, package = topic.group(1), pkg.group(1)
+        documented = re.match(r"^/topics/(.+)$", path)
+        if documented:
+            bound = "/%s/%s" % (package, documented.group(1))
+            finding = Finding(
+                "rule-topic-package", line_of(text, pkg.start()),
+                "this rule declares a package and binds `%s`, so it actually "
+                "binds `%s`: the package replaces `/topics`. Publish to `%s`, "
+                "or remove the package line." % (path, bound, bound),
+                line_text(text, pkg.start()), note="AR-N08")
+            # check_tree drops this when a publisher in the tree agrees with it.
+            finding.satisfied_by_publish = bound
+        else:
+            finding = Finding(
+                "rule-topic-package", line_of(text, pkg.start()),
+                "this rule binds topic `%s` and declares a package; the package "
+                "is prepended to the whole path, so the binding resolves to a "
+                "resource that does not exist (io.vantiq.rulemgr.vail.resource."
+                "unrecognized) and the rule silently never fires. Create "
+                "topic-triggered rules with no package line." % path,
+                line_text(text, pkg.start()), note="PS-02")
+        out.append(finding)
     return out
 
 
@@ -1225,6 +1253,84 @@ def rule_dynamic_source(text, code, ctx):
     return out
 
 
+# Resource names that must be `system.`-qualified inside a packaged file.
+#
+# AR-F8, verified on 1.45.0-SNAPSHOT: `SELECT ONE FROM llms WHERE name == x`
+# compiles with no vailErrors and then fails at RUNTIME with
+# `io.vantiq.resource.not.found: The requested instance ('llms') of the types
+# resource could not be found`. `system.llms` works. The same was seen on
+# UPSERT and DELETE of `system.mcpservers`. The mechanism is the package:
+# inside one, an unqualified name resolves to `<package>.X`, so the platform
+# goes looking for a type nobody wrote - which is also why it cannot be caught
+# at compile time, and why this rule exists at all.
+#
+# The list is deliberately short. `services`, `documents`, `procedures`,
+# `types` and `users` are NOT here: they behave as reserved names in some
+# contexts, and a rule that flags a spelling which works is worse than one
+# that misses. Every name below is one the 1.45 corpus writes qualified in
+# working code.
+SYSTEM_ONLY = ("llms", "mcpservers", "semanticindexes", "genaiflows",
+               "assemblyconfigs", "resourceconfigs", "projects", "catalogs",
+               "tokens", "secrets", "serviceusers", "sources")
+
+SYSTEM_VERB = re.compile(
+    r"\b(?:FROM|INTO|UPSERT|INSERT|UPDATE|DELETE)\s+(%s)\b" % "|".join(SYSTEM_ONLY),
+    re.I)
+
+
+def rule_unqualified_system_resource(text, code, ctx):
+    """An unqualified system resource compiles, then fails when it runs.
+
+    AR-F8. Only fires in a file with a `package` line, because the trap IS the
+    package: without one there is nothing for the bare name to resolve into.
+    """
+    if not re.search(r"^[ \t]*package\s+\S+", code, re.M):
+        return []
+    out = []
+    for m in SYSTEM_VERB.finditer(code):
+        name = m.group(1)
+        out.append(Finding(
+            "unqualified-system-resource", line_of(text, m.start(1)),
+            "`%s` inside a package resolves to `<package>.%s`, not the system "
+            "resource. It compiles clean and fails at runtime with "
+            "io.vantiq.resource.not.found; write `system.%s`"
+            % (name, name, name),
+            line_text(text, m.start(1)), note="AR-F08"))
+    return out
+
+
+def rule_mcpserver_null(text, code, ctx):
+    """A null field in an MCP server definition breaks the whole namespace.
+
+    AR-B5, both halves verified on 1.45: a null inside `ars_properties` (for
+    example `toolPrefix: null`) makes EVERY MCP call to that server fail with
+    `com.accessg2.ag2rs.data.duplicate.object.found: More than one instance of
+    type: ArsMcpServer with qual: [ars_namespace:<ns>] was found` as soon as
+    the namespace holds two servers - the lookup appears to lose its name
+    filter, so one bad field takes out the other server too. A top-level
+    `instructions: null` fails `initialize` with
+    `NullPointerException: Cannot invoke "java.util.Map.get(Object)" because
+    "docRef" is null`. Leaving the field out entirely works in both cases.
+
+    Only `<key>: null` is flagged, in a file that writes an MCP server. A
+    `== null` comparison is the commonest line in VAIL and has nothing to do
+    with this.
+    """
+    if not re.search(r"\b(?:UPSERT|INSERT|UPDATE)\s+(?:system\.)?mcpservers\b",
+                     code, re.I):
+        return []
+    out = []
+    for m in re.finditer(r"(\w+)\s*:\s*null\b", code):
+        out.append(Finding(
+            "mcpserver-null", line_of(text, m.start()),
+            "`%s: null` in a file that writes an MCP server: a null field "
+            "breaks the server's endpoint, and a null in ars_properties breaks "
+            "every MCP call in the namespace. Leave the field out instead"
+            % m.group(1),
+            line_text(text, m.start()), note="AR-B05"))
+    return out
+
+
 RULES = [rule_package, rule_declared_name,
          rule_indented_return, rule_groovy_it, rule_duplicate_key,
          rule_unquoted_key, rule_reserved_var, rule_while_loop,
@@ -1239,7 +1345,9 @@ RULES = [rule_package, rule_declared_name,
          rule_where_method_call, rule_dollar_operator_collapse,
          rule_dynamic_source,
          rule_missing_return_colon, rule_end_terminator, rule_public_modifier,
-         rule_insert_object_literal, rule_when_alias]
+         rule_insert_object_literal, rule_when_alias,
+         # 1.45, from the asset-reusability corpus
+         rule_unqualified_system_resource, rule_mcpserver_null]
 
 
 # ------------------------------------------------------------ cross-file ----
@@ -1264,11 +1372,20 @@ def cross_file(files):
         names ARE procedures - see `_chained_calls`.
     """
     private, known = {}, set()
+    # Keyed by the service the DECLARATION names, not by the folder. The
+    # exporter writes `procedures/<package path>/<Service>_<proc>.vail`, where
+    # the folder is the package and the service is in the file name, so the
+    # folder-derived key above is empty for every exported asset. The
+    # declaration is authoritative in both layouts.
+    declared_private = {}
     for path, text in files.items():
         svc = os.path.basename(os.path.dirname(path))
         code = blank(text)
         for m in PRIVATE_SIG.finditer(code):
             private.setdefault(svc, set()).add(m.group(1).split(".")[-1])
+            if "." in m.group(1):
+                owner, proc = m.group(1).rsplit(".", 1)
+                declared_private.setdefault(owner.split(".")[-1], set()).add(proc)
         for m in SIG.finditer(code):
             known.add(m.group(1).split(".")[-1])
 
@@ -1287,6 +1404,46 @@ def cross_file(files):
                     % (other, proc, other, svc), line_text(text, m.start()), note="PS-13")))
         for finding in _chained_calls(text, code, known):
             out.append((path, finding))
+        for finding in _nested_private(text, code, declared_private):
+            out.append((path, finding))
+    return out
+
+
+NESTED_CALL = re.compile(r"\b([A-Z]\w+)\.(\w+)\s*\(\s*([A-Z]\w+)\.(\w+)\s*\(")
+
+
+def _nested_private(text, code, declared_private):
+    """One private call nested inside another throws at runtime.
+
+    AR-B7, verified on 1.45: `Svc.summarize(Svc.attempt(x))`, both PRIVATE
+    STATELESS in the same service, compiles and then throws
+    `ClassCastException: class java.util.LinkedHashMap cannot be cast to class
+    io.reactivex.rxjava3.core.MaybeSource` once the inner call completes. The
+    error record points at the OUTER public call site, because private
+    procedures get no record of their own, so the stack blames a procedure
+    that is fine. Two statements - `var r = Svc.attempt(x)` then
+    `Svc.summarize(r)` - work.
+
+    Needs the whole tree, because whether a name is private is declared in
+    another file. A single-file lint cannot know, which is why this is here and
+    not in `check_text`.
+    """
+    out = []
+    for m in NESTED_CALL.finditer(code):
+        outer_svc, outer_proc, inner_svc, inner_proc = m.groups()
+        if outer_svc != inner_svc:
+            continue
+        privates = declared_private.get(outer_svc, set())
+        if outer_proc in privates and inner_proc in privates:
+            out.append(Finding(
+                "nested-private-call", line_of(text, m.start()),
+                "`%s.%s(%s.%s(...))`: two PRIVATE procedures of the same "
+                "service nested in one expression compiles, then throws "
+                "ClassCastException (LinkedHashMap -> MaybeSource) at runtime, "
+                "reported at the outer public call site. Assign the inner "
+                "result to a variable first"
+                % (outer_svc, outer_proc, inner_svc, inner_proc),
+                line_text(text, m.start()), note="AR-B07"))
     return out
 
 
@@ -1458,4 +1615,37 @@ def check_tree(root):
                 results[path] = found
     for path, finding in cross_file(files):
         results.setdefault(path, []).append(finding)
+    _drop_satisfied_bindings(files, results)
     return results
+
+
+PUBLISH_TOPIC = re.compile(r"PUBLISH\b[^\n]*?\bTO\s+TOPIC\s+\"([^\"]+)\"", re.I)
+
+
+def _drop_satisfied_bindings(files, results):
+    """Remove moved-binding findings the tree itself answers.
+
+    A packaged rule binding `"/topics/retry"` really binds `/<package>/retry`
+    (AR-N08). That is only a defect if nobody publishes there - and in the one
+    shipped asset that does it, a procedure publishes to exactly that path. The
+    finding is raised per file, where the publisher is invisible; it is settled
+    here, where the whole tree is.
+    """
+    published = set()
+    for text in files.values():
+        # Raw text, NOT the blanked view: `blank` wipes string CONTENTS, so the
+        # topic path - the whole point of the match - comes back empty. The
+        # rule's own WHEN scan reads raw text for the same reason. The cost is
+        # that a commented-out PUBLISH counts, which is the safe direction: it
+        # suppresses a warning rather than inventing one.
+        for m in PUBLISH_TOPIC.finditer(text):
+            published.add(m.group(1))
+    if not published:
+        return
+    for path in list(results):
+        kept = [f for f in results[path]
+                if getattr(f, "satisfied_by_publish", None) not in published]
+        if kept:
+            results[path] = kept
+        else:
+            del results[path]
