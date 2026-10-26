@@ -4,8 +4,8 @@ What building on Vantiq through VIA has taught, each entry with the evidence tha
 
 | | total |
 |---|---|
-| recorded learnings | 238 |
-| enforced by a check | 92 |
+| recorded learnings | 239 |
+| enforced by a check | 93 |
 | convention only, cannot be checked | 43 |
 | not yet triaged | 102 |
 | disproved by later evidence | 1 |
@@ -16,7 +16,7 @@ Every row has an id, and every id is an entry in `learnings/`, where its evidenc
 |---|---|---|---|
 | [`SC-`](learnings/VANTIQ-LEARNINGS-SC.md) | platform notes from building the Supply Chain flagship demo | 48 | 25 |
 | [`DF-`](learnings/VANTIQ-LEARNINGS-DF.md) | the Defense flagship demo's defect log | 24 | 4 |
-| [`AR-`](learnings/VANTIQ-LEARNINGS-AR.md) | publishing five reusable assets through a catalog, on 1.45 | 15 | 15 |
+| [`AR-`](learnings/VANTIQ-LEARNINGS-AR.md) | publishing five reusable assets through a catalog, on 1.45 | 16 | 16 |
 | [`DM-`](learnings/VANTIQ-LEARNINGS-DM.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 62 | 8 |
 | [`NC-`](learnings/VANTIQ-LEARNINGS-NC.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 11 | 8 |
 | [`NR-`](learnings/VANTIQ-LEARNINGS-NR.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 54 | 22 |
@@ -65,6 +65,7 @@ Every row has an id, and every id is an entry in `learnings/`, where its evidenc
 | AR-F08 | An unqualified system resource name inside a package compiles and fails at runtime | `lint` | `unqualified-system-resource` |
 | AR-S08 | An asset's version lives in two places and drifts | `assetcheck` | `accel-version` |
 | AR-N08 | A packaged rule's topic binding has the package substituted for `/topics` | `lint` | `rule-topic-package, refining PS-02` |
+| AR-F09 | REST reads only the token's own namespace; a VIA tool can name another | `hooks` | `a write to another namespace is reported unchecked` |
 | AR-N13 | Install never checks that a Secret-typed configuration value exists | `assetcheck` | `config-shape + healthcheck` |
 | AR-F15 | Install-time configuration applies at runtime, and a plain `select` shows the author's value instead | `assetcheck` | `healthCheck, never a plain select` |
 | AR-F16 | Only some resource types can be visible; the rest install hidden whatever the assembly asks | `assetcheck` | `visible-kind` |

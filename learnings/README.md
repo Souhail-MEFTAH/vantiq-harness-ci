@@ -14,7 +14,7 @@ so they merge without anyone having to.
 | `VANTIQ-LEARNINGS-NR.md` | 54 | `NR-nn` | VAIL semantics, REST and MCP shapes, GenAI flows |
 | `VANTIQ-LEARNINGS-PS.md` | 24 | `PS-nn` | service interfaces, scheduled events, EDA wiring |
 | `VANTIQ-LEARNINGS-NC.md` | 11 | `NC-nn` | VAIL grammar the bundled docs get wrong |
-| `VANTIQ-LEARNINGS-AR.md` | 15 | `AR-Bnn`, `AR-Fnn`, `AR-Nnn`, `AR-Ann`, `AR-Snn` | assemblies, catalog install and configuration, MCP servers |
+| `VANTIQ-LEARNINGS-AR.md` | 16 | `AR-Bnn`, `AR-Fnn`, `AR-Nnn`, `AR-Ann`, `AR-Snn` | assemblies, catalog install and configuration, MCP servers |
 
 Three files were not produced that way, and each says so at the top:
 

@@ -249,6 +249,30 @@ def written(session_id):
     return out
 
 
+def token_namespace(session_id, server, project, make_client=None):
+    """The namespace a read-back reaches - the token's own - or None.
+
+    Read off the server once per session (Client.namespace, one GET) and kept
+    in the session's state, so a session of many writes pays for it once.
+    """
+    path = os.path.join(state_dir(session_id),
+                        "ns-" + (re.sub(r"[^A-Za-z0-9_-]", "", server or "")[:40] or "default"))
+    try:
+        with io.open(path, encoding="utf-8") as fh:
+            cached = fh.read().strip()
+        if cached:
+            return cached
+    except OSError:
+        pass
+    try:
+        ns = (make_client or client_for)(server, project).namespace()
+    except (VantiqError, AttributeError):
+        return None
+    with io.open(path, "w", encoding="utf-8") as fh:
+        fh.write(ns)
+    return ns
+
+
 def counter(session_id, name, bump=False):
     """A per-session counter, read and optionally incremented.
 
@@ -308,6 +332,30 @@ def post_tool_use(payload, make_client=None, env=None):
     kind, fqn, service, script = t
     session = payload.get("session_id")
     project = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
+
+    # A VIA tool takes a `namespace` argument; REST reads only the namespace the
+    # token belongs to, and rejects `?namespace=` (AR-F09). A write naming
+    # another namespace cannot be read back. Reading the token's namespace instead would read a DIFFERENT
+    # resource - in an author/consumer pair, the installed copy of the same name
+    # - and report it clean while the write itself may be broken. A live run
+    # found the token in one such workspace reading the consumer namespace.
+    named = tool_input.get("namespace") if isinstance(tool_input, dict) else None
+    if isinstance(named, str) and named.strip():
+        reachable = token_namespace(session, server, project, make_client=make_client)
+        if reachable != named.strip():
+            counter(session, "elsewhere", bump=True)
+            why = ("a read-back only reaches `%s`, the namespace its token belongs to"
+                   % reachable) if reachable else \
+                "the namespace its token reads could not be determined"
+            first = counter(session, "elsewhere") == 1
+            return 0, _context(
+                "vantiq-harness could not check this write: it named namespace `%s`, and "
+                "%s. Nothing was read back. Read %s back yourself in `%s` - VIA's "
+                "selectOne with the same namespace argument - before building on it."
+                % (named.strip(), why, fqn, named.strip()),
+                user=("vantiq-harness cannot check VIA writes to another namespace "
+                      "(reported once per session)") if first else None), None
+
     record_write(session, {"server": server, "kind": kind, "fqn": fqn,
                            "service": service, "deleted": tool == "delete"})
 
@@ -386,7 +434,15 @@ def stop(payload, make_client=None, env=None):
     session = payload.get("session_id")
     entries = written(session)
     sweep_stale()
+    # Writes to a namespace a read-back cannot reach were never recorded. The
+    # summary must not call the session's writes clean without saying so.
+    elsewhere = counter(session, "elsewhere")
+    unreached = (" %d write(s) named another namespace and could not be checked."
+                 % elsewhere) if elsewhere else ""
     if not entries:
+        if elsewhere:
+            return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
+                                  "wrote through VIA could be read back." + unreached}), None
         return 0, None, None
     project = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
 
@@ -421,15 +477,20 @@ def stop(payload, make_client=None, env=None):
                               "before it ended: %s" % exc}), None
 
     tail = (" (%d more not checked in the time allowed)" % skipped) if skipped else ""
+    # `checked` counts READS: each resource written, and each service it
+    # belongs to. Reporting it as a number of writes said "2 VIA write(s)" for
+    # a session that wrote one procedure, which a live run against
+    # test.vantiq.com showed.
     if problems:
         if counter(session, "stop-blocks") >= MAX_STOP_BLOCKS:
             return 0, json.dumps({"systemMessage":
-                                  "vantiq-harness: %d resource(s) written this session still "
-                                  "do not compile%s. Not blocking again."
-                                  % (len(problems), tail)}), None
+                                  "vantiq-harness: %d of the resources this session wrote "
+                                  "through VIA, or their services, still do not compile%s. "
+                                  "Not blocking again.%s"
+                                  % (len(problems), tail, unreached)}), None
         counter(session, "stop-blocks", bump=True)
-        lines = ["vantiq-harness: before finishing, %d resource(s) written through VIA in "
-                 "this session do not compile:" % len(problems)]
+        lines = ["vantiq-harness: before finishing, %d of the resources this session wrote "
+                 "through VIA, or their services, do not compile:" % len(problems)]
         for label, errs in problems:
             lines.append("  %s:" % label)
             lines.extend("    - %s" % m for m in describe_errors(errs))
@@ -437,9 +498,12 @@ def stop(payload, make_client=None, env=None):
                      "out of scope, say so plainly to the user and finish.")
         return 0, json.dumps({"decision": "block", "reason": "\n".join(lines)}), None
 
+    whose = ("the VIA writes this session made in its token's namespace"
+             if elsewhere else "this session's VIA writes")
     return 0, json.dumps({"systemMessage":
-                          "vantiq-harness: %d VIA write(s) this session read back clean%s."
-                          % (checked, tail)}), None
+                          "vantiq-harness: %s and their services read back clean "
+                          "(%d read%s)%s.%s"
+                          % (whose, checked, "" if checked == 1 else "s", tail, unreached)}), None
 
 
 # --------------------------------------------------------------- install ---

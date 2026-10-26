@@ -256,6 +256,11 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
     # lands in whatever namespace the token belongs to (DM-21, NR-51).
     if client.connection:
         print(describe_connection(client.connection))
+        try:
+            print("  namespace %s (read off the server: the token decides where this "
+                  "push lands)" % client.namespace())
+        except VantiqError as exc:
+            print("  namespace could not be determined: %s" % exc)
 
     # 1. lint
     findings = check_tree(proc_dir)

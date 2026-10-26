@@ -1409,6 +1409,47 @@ def hook_cases():
                               e={"CLAUDE_PROJECT_DIR": root, "VQ_HOOKS": "off"})
         out.append(("VQ_HOOKS=off disables it completely", c == 0 and not o and not called))
 
+        # --- a write to another namespace cannot be read back --------------
+        # VIA tools take a `namespace` argument; REST reads the token's own
+        # namespace only (AR-F09). Reading back there would read a DIFFERENT
+        # resource - the installed copy, in an author/consumer pair - and call
+        # it clean. A live run found exactly that pair.
+        class Consumer(Fake):
+            def namespace(self):
+                methods.append("GET")
+                return "consumer"
+
+        fake = Consumer()
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("upsert", {"resource": "procedures", "namespace": "author",
+                                             "instance": {"name": "Svc.op", "script": src}},
+                                  session="elsewhere"), fake)
+        said = (_json.loads(o) if o else {}).get("hookSpecificOutput", {}) \
+            .get("additionalContext", "")
+        out.append(("a write naming another namespace is not read back in the wrong one",
+                    c == 0 and not fake.paths and "could not check this write" in said
+                    and "`author`" in said and "`consumer`" in said))
+        c, o, e, _ = run(hooks.stop, {"session_id": "elsewhere"}, Consumer())
+        said = (_json.loads(o) if o else {}).get("systemMessage", "")
+        out.append(("and Stop says so, instead of calling the session's writes clean",
+                    "could not be checked" in said and "read back clean" not in said))
+        fake = Consumer()
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("upsert", {"resource": "procedures", "namespace": "consumer",
+                                             "instance": {"name": "Svc.op", "script": src}},
+                                  session="same-ns"), fake)
+        out.append(("a write naming the token's own namespace is read back as usual",
+                    "procedures/com.acme.Svc.op" in fake.paths))
+        fake = Fake()       # no way to tell which namespace the token reads
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("upsert", {"resource": "procedures", "namespace": "author",
+                                             "instance": {"name": "Svc.op", "script": src}},
+                                  session="unknown-ns"), fake)
+        said = (_json.loads(o) if o else {}).get("hookSpecificOutput", {}) \
+            .get("additionalContext", "")
+        out.append(("when the token's namespace is unknown, nothing is read back",
+                    not fake.paths and "could not be determined" in said))
+
         # --- the procedure and its SERVICE are both read back -------------
         fake = Fake()
         c, o, e, _ = run(hooks.post_tool_use,
@@ -1503,8 +1544,13 @@ def hook_cases():
                                                 {"name": "Svc.op", "script": src}},
                                      session="clean"))
         c, o, e, _ = run(hooks.stop, {"session_id": "clean"}, Fake())
+        said = _json.loads(o).get("systemMessage") or ""
         out.append(("Stop confirms a clean session to the user",
-                    c == 0 and "read back clean" in (_json.loads(o).get("systemMessage") or "")))
+                    c == 0 and "read back clean" in said))
+        # One procedure written is two reads: it, and its service. The message
+        # used to call those "2 VIA write(s)".
+        out.append(("and counts reads as reads, not as writes (%s)" % said[-30:],
+                    "write(s)" not in said and "(2 reads)" in said))
 
         run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
                                                 {"name": "Svc.op", "script": src}},

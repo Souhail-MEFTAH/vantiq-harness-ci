@@ -73,6 +73,17 @@ distribution.
   and passed a standard-alphabet token through.
 - `where-method-call` reported an assignment to a variable named `where` as a
   method call inside a WHERE clause.
+- The Stop hook reported its reads as writes: one procedure written read back
+  as "2 VIA write(s)", the procedure and its service. Found running against a
+  live namespace.
+- A VIA write that named another namespace was read back in the token's own
+  namespace, over REST, where a resource of the same name - an installed copy -
+  could read clean while the write itself was broken. Such a write is now
+  reported to Claude as unchecked, and Stop says how many there were (AR-F09).
+  Found running against a live namespace, whose token read the consumer
+  namespace of an author/consumer pair.
+- Commands that talk to a namespace now name it, as the server reports it,
+  beside the connection.
 - `vq.py package` into the directory the harness runs from deleted its own
   package before copying it.
 - `vq.py ui` skipped every file whose name contained `min.` - `admin.html`,

@@ -67,7 +67,21 @@ def _client(project):
     except VantiqError as exc:
         raise SystemExit(str(exc))
     print(describe_connection(c.connection))
+    print(namespace_line(c))
     return c
+
+
+def namespace_line(client):
+    """Which namespace a command reads, as the server says, for its banner.
+
+    The host alone is not enough. A live run named only test.vantiq.com, and the
+    token turned out to read the consumer namespace of an author/consumer pair,
+    where the installed copies live - nothing on screen said so.
+    """
+    try:
+        return "  namespace %s (read off the server: the token decides it)" % client.namespace()
+    except VantiqError as exc:
+        return "  namespace could not be determined: %s" % exc
 
 
 def cmd_check(project, package=None):

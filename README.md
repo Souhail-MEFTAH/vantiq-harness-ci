@@ -135,9 +135,10 @@ Run from the checkout as `python vq.py`, or inside a set-up project as
 | `selftest` | Run every assertion the harness carries. | no |
 | `install <project>`, `package <dest>` | Vendor the files only, or make a standalone copy to hand to someone. | no |
 
-Every command that talks to a namespace names the VIA connection it is using
-before it reads anything, because a write lands in whatever namespace its token
-belongs to.
+Every command that talks to a namespace names the VIA connection it is using,
+and the namespace its token reads - as the server reports it, not as anything
+local claims - before it reads anything, because reads and writes land in
+whatever namespace the token belongs to.
 
 Projects built through VIA usually have **no local VAIL at all** - Claude writes
 straight into the namespace - so `check` lints what is deployed by default.
@@ -212,6 +213,10 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - The hooks never execute anything, because running a procedure can have side
   effects and a hook must not. They also skip a VIA update addressed by a query
   rather than a name, since they cannot tell which resource it changed.
+- The hooks read back over REST, which reaches only the namespace the token
+  belongs to. A VIA write that names a different namespace is reported to
+  Claude as unchecked rather than read back in the wrong one, where a resource
+  of the same name - an installed copy, say - would read clean (AR-F09).
 - `asset` reads the export form on disk; it does not install anything. It proves
   that the things known to break an install are absent, not that the install
   works. The gate that would prove it - publish, install into a clean consumer
@@ -224,13 +229,30 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   static check can see, and entries not yet triaged. `NOTES.md` counts both.
 
 **Verified, and not.** The self-test and the maintainer tests pass, and every
-lint rule has been swept against 1,764 `.vail` files from seven demos and 192
-from the 1.45 asset builds, as of 2026-10-25. The original rule set ran clean against three live
-namespaces it did not own. Not yet exercised against a live server: the hooks
-inside a real Claude Code session, the network-facing client additions since
-September 2026, and the `push` gate fixes, which are tested against a fake
-server. The 1.45 entries (`AR-`) are one pre-release build on one host, and
-several are defects expected to change.
+lint rule has been swept against 1,764 `.vail` files from seven demos and 230
+from the 1.45 asset builds, as of 2026-10-25. The original rule set ran clean
+against three live namespaces it did not own.
+
+On 2026-10-25, against a 1.45 pre-release namespace on test.vantiq.com, read
+only:
+
+- `check` read all 173 deployed procedures and reported them clean, and a
+  defect injected into a copy of one fired its rule, so the clean result was not
+  vacuous;
+- `health` read compile state at procedure and service level;
+- the hooks, run exactly as Claude Code runs them, read back a procedure and its
+  service and confirmed the session clean at Stop, issuing GET requests only;
+- not-found answered HTTP 400 with `io.vantiq.resource.not.found`, which is what
+  `push` relies on (NR-33).
+
+Not yet exercised against a live server:
+
+- the hooks inside a real Claude Code session;
+- `push` and `ops`, which write and execute. Their gates are tested against a
+  fake server.
+
+The 1.45 entries (`AR-`) are one pre-release build on one host, and several are
+defects expected to change.
 
 ## Contributing
 

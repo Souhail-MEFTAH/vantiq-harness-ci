@@ -598,7 +598,8 @@ class Client(object):
         are neither system-owned nor platform-named. A namespace with no types
         of its own still defeats that, and it raises rather than guessing.
 
-        Not yet executed against a live namespace; see the README.
+        Executed against a 1.45 namespace on 2026-10-25: it named the token's
+        namespace correctly, and assert_namespace refused a different one.
         """
         if self._namespace is None:
             rows = self.select("types", limit=500, props=["name", "ars_namespace"])

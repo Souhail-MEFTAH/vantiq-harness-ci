@@ -103,6 +103,7 @@ POOLED_COVERAGE = {
     "AR-B05": ("lint", "mcpserver-null"),
     "AR-B07": ("lint", "nested-private-call"),
     "AR-F08": ("lint", "unqualified-system-resource"),
+    "AR-F09": ("hooks", "a write to another namespace is reported unchecked"),
     "AR-N08": ("lint", "rule-topic-package, refining PS-02"),
     "AR-N22": ("lint", "rule-topic-package: what is never moved"),
     # --- lint ---------------------------------------------------------------
