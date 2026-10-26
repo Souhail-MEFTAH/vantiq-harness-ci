@@ -1,22 +1,19 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
 """Build NOTES.md: every recorded learning, and what in the harness enforces it.
 
-What this platform does that surprises you was written down in several places
-that nobody reads together. This indexes three of them:
+Every entry lives in `learnings/VANTIQ-LEARNINGS-<prefix>.md`, where its
+evidence is, and NOTES.md indexes them all by id. A learning added to any of
+those files shows up on the next run as not yet triaged, instead of being
+silently forgotten; that list existing is the point.
 
-  Supply Chain Mgt/docs/platform-notes.md   platform notes, as SC- ids
-  Defense/README.md, section 13             a defect log, as DF- ids
-  learnings/VANTIQ-LEARNINGS-*.md           the pooled corpus: AR-, DM-, NC-, NR-, PS-
+POOLED_COVERAGE is the only hand-maintained part, and it is deliberately honest:
+most learnings are NOT enforceable, and saying so is more useful than implying
+the harness has them covered.
 
-The Logistics demo's README keeps an earlier defect log in prose, which the
-platform notes describe themselves as additions to. It is not indexed.
+Maintainer tool. Run it from a checkout after merging a learnings file:
 
-This generates the index rather than transcribing it, so a note added to any of
-those sources shows up here as uncovered on the next run instead of being
-silently forgotten.
-
-COVERAGE and POOLED_COVERAGE are the only hand-maintained parts, and they are
-deliberately honest: most notes are NOT enforceable, and saying so is more
-useful than implying the harness has them covered.
+    python maintainers/notes_index.py
 """
 import io
 import os
@@ -24,115 +21,71 @@ import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)          # this file lives in <repo>/maintainers
-UP = os.path.dirname(REPO)
-
-# Where the demo series might sit relative to this file. The harness used to
-# live INSIDE the demo series, so `..` was enough; it now also gets copied into
-# a workspace of its own beside it, and a single hardcoded parent made
-# notes_index refuse with "none of the source documents are present" when the
-# documents were one directory over. Resolution is by search, and an
-# unresolvable source is simply skipped.
-ROOT_CANDIDATES = [UP, os.path.join(UP, "Flagship Demo Series"), REPO]
-
-
-def _find(*parts):
-    for root in ROOT_CANDIDATES:
-        path = os.path.join(root, *parts)
-        if os.path.exists(path):
-            return path
-    return os.path.join(ROOT_CANDIDATES[0], *parts)
-
-
-# Every learning gets an id, and the id carries the source's own number wherever
-# the source has one, because other things cite those numbers: the lint rules'
-# `note=` field, docstrings, and the titles themselves ("note 35 was 3x low").
-#
-#   SC-18 .. SC-47   Supply Chain platform notes, numbered as that document
-#                    numbers them.
-#   SC-A01 ..        The notes that document records BEFORE its numbering
-#                    begins - it calls them additions - in document order. They
-#                    cannot be SC-01 onward: there are eighteen of them and the
-#                    numbered series starts at 18.
-#   DF-01 .. DF-24   The Defense defect log, section 13; DF-03 is its 13.3.
-#
-# Before this, those numbers were left inside the titles ("18. `sort()` takes
-# a field NAME"), so the tables read 18, 19, 20, 23, 26 beside rows with no
-# number at all, and "13.3" beside both. The pattern for the platform notes
-# also matched the document's own title line, which was indexed as learning
-# number 224. Only second-level headings are notes.
-SOURCES = [
-    ("platform", _find("Supply Chain Mgt", "docs", "platform-notes.md"),
-     r"^##(?!#)\s*(.+)$", "SC"),
-    ("defense", _find("Defense", "README.md"),
-     r"^#{2,5}\s*(13\.\d+\s+.+)$", "DF"),
-]
-
-# note key -> (what enforces it, where)
-# "convention" means it cannot be checked and lives in the scaffold or a review.
-COVERAGE = {
-    "return` inside a block":            ("lint", "indented-return"),
-    "Reserved words":                    ("lint", "reserved-var"),
-    "`update` is a reserved word":       ("lint", "reserved-var"),
-    "no `while` loop":                   ("lint", "while-loop"),
-    "sort()` takes a field NAME":        ("lint", "sort-closure"),
-    "A map is a Groovy":                 ("lint", "map-keys"),
-    "date()` compiles":                  ("lint", "date-call"),
-    "DELETE` requires a WHERE":          ("lint", "delete-no-where"),
-    "in-block `return` trap":            ("lint", "indented-return"),
-    "clean push does NOT mean":          ("push", "smoke"),
-    "vailErrors: null` on a procedure":  ("push", "drift + vailErrors, both levels"),
-    "interface trap is worse":           ("push", "drift + smoke"),
-    "Procedures carry their own":        ("client", "vail_errors, both levels"),
-    "hides from a filter":               ("client", "procedures() filters on serviceName"),
-    "ars_dontExport` persists":          ("publish", "export policy follows the credential"),
-    "ways an export lies":               ("publish", "verify by read-back"),
-    "DF-03":                             ("uilint", "hardcoded-endpoint"),
-    "DF-09":                             ("uilint", "swallowed-refusal"),
-    "DF-19":                             ("uilint", "grid-min-width"),
-    "DF-22":                             ("lint + uilint", "mojibake"),
-    "DF-15":                             ("convention", "replay must not reproduce uuid()"),
-    "DF-20":                             ("convention", "a derived measure must not go negative"),
-    "DF-13":                             ("convention", "a race that survives its own fix"),
-    "sort()` throws on an empty array":  ("convention", "guard every sort and slice"),
-    "similaritySearch":                  ("convention", "positional signature"),
-    "confidence floor":                  ("convention", "retrieval needs a floor"),
-    "semantic index cannot be repointed": ("convention", "replace, never update"),
-    "scheduledevents":                   ("opscheck", "required fields, interval in ms"),
-    "idle browser tab":                  ("opscheck", "idle cost per day"),
-    "O(n^3) scan":                        ("opscheck", "polled procedure cost"),
-    "wakes all four monitoring":         ("opscheck", "handler fan-out"),
-    "namespace LOAD":                    ("opscheck", "load, not activity"),
-    "schedulers that ignore":            ("opscheck", "schedulers while stopped"),
-    "once per cluster node":             ("opscheck", "per-node multiplication"),
-    "stops itself":                      ("convention", "watchdog sized to the slowest heartbeat"),
-    "errors in the namespace were thrown": ("convention", "do not let the checker be the top error"),
-    "Read-then-insert dedup":            ("convention", "a unique index, not a read"),
-    "Concurrent mutations tore":         ("convention", "serialise mutations"),
-    "Threshold state survives a reset":  ("convention", "reset must clear derived state"),
-    "identical HTML is not free":        ("uilint", "setHTML guard, see the console"),
-    "felt slow because it re-asked":     ("convention", "cache and diff before painting"),
-    "overflow-x: auto` does not":        ("uilint", "grid-min-width"),
-    "hidden` does nothing on a bare":    ("convention", "svg needs display:none"),
-    "Visibility must never depend":      ("convention", "state, not animation"),
-    "Chart colours are computable":      ("convention", "validate contrast, do not eyeball"),
-}
-
-
-# ---------------------------------------------------------------------------
-# The pooled professional-services corpus, 2026-09.
-#
-# Four developers audited their own Claude Code history independently, using
-# the prompt in EXTRACT-LEARNINGS.md, and filed 151 entries between them. Unlike
-# SOURCES above, these files SHIP with the harness in learnings/, so every id a
-# rule cites can be looked up anywhere. Regenerating NOTES.md still needs
-# SOURCES as well: build() refuses rather than write a file that silently lost
-# the demo-series half.
-#
-# Keyed by entry id, because the entries have one and a substring match on a
-# title is how you cover the wrong thing.
 POOLED_DIR = os.path.join(REPO, "learnings")
 
+# Where each prefix came from, for the table at the top of NOTES.md. A prefix
+# not listed here is a contributed file, which is the default and the common
+# case.
+SOURCE = {
+    "SC": "platform notes from building the Supply Chain flagship demo",
+    "DF": "the Defense flagship demo's defect log",
+    "AR": "publishing five reusable assets through a catalog, on 1.45",
+}
+CONTRIBUTED = "one developer's own Claude Code history, via EXTRACT-LEARNINGS.md"
+
+# learning id -> (what enforces it, the check)
 POOLED_COVERAGE = {
+    # --- the demo series: SC- (Supply Chain platform notes) and DF- (Defense
+    # defect log, section 13). Keyed by id now that the notes ship in
+    # learnings/; before that they were matched by a phrase from the title,
+    # which is how a title edit silently moved a note out of coverage.
+    # "convention" means it cannot be checked and lives in the scaffold or
+    # a review.
+    "SC-A01":  ("lint", "indented-return"),
+    "SC-A02":  ("lint", "reserved-var"),
+    "SC-A03":  ("lint", "reserved-var"),
+    "SC-A04":  ("client", "vail_errors, both levels"),
+    "SC-A06":  ("lint", "while-loop"),
+    "SC-A07":  ("convention", "guard every sort and slice"),
+    "SC-A08":  ("lint", "delete-no-where"),
+    "SC-A09":  ("lint", "date-call"),
+    "SC-A10":  ("convention", "positional signature"),
+    "SC-A11":  ("convention", "retrieval needs a floor"),
+    "SC-A12":  ("publish", "export policy follows the credential"),
+    "SC-A13":  ("convention", "state, not animation"),
+    "SC-A14":  ("convention", "reset must clear derived state"),
+    "SC-A16":  ("opscheck", "required fields, interval in ms"),
+    "SC-18":   ("lint", "sort-closure"),
+    "SC-19":   ("lint", "map-keys"),
+    "SC-20":   ("lint", "indented-return"),
+    "SC-23":   ("uilint", "grid-min-width"),
+    "SC-24":   ("convention", "validate contrast, do not eyeball"),
+    "SC-25":   ("convention", "svg needs display:none"),
+    "SC-26":   ("push", "smoke"),
+    "SC-27":   ("convention", "a unique index, not a read"),
+    "SC-28":   ("convention", "cache and diff before painting"),
+    "SC-29":   ("convention", "serialise mutations"),
+    "SC-30":   ("opscheck", "idle cost per day"),
+    "SC-31":   ("opscheck", "polled procedure cost"),
+    "SC-32":   ("opscheck", "handler fan-out"),
+    "SC-33":   ("opscheck", "load, not activity"),
+    "SC-35":   ("opscheck", "schedulers while stopped"),
+    "SC-37":   ("convention", "watchdog sized to the slowest heartbeat"),
+    "SC-38":   ("convention", "do not let the checker be the top error"),
+    "SC-40":   ("opscheck", "per-node multiplication"),
+    "SC-42":   ("client", "procedures() filters on serviceName"),
+    "SC-43":   ("publish", "verify by read-back"),
+    "SC-44":   ("push", "drift + vailErrors, both levels"),
+    "SC-45":   ("convention", "replace, never update"),
+    "SC-46":   ("uilint", "setHTML guard, see the console"),
+    "SC-47":   ("push", "drift + smoke"),
+    "DF-03":   ("uilint", "hardcoded-endpoint"),
+    "DF-09":   ("uilint", "swallowed-refusal"),
+    "DF-13":   ("convention", "a race that survives its own fix"),
+    "DF-15":   ("convention", "replay must not reproduce uuid()"),
+    "DF-19":   ("uilint", "grid-min-width"),
+    "DF-20":   ("convention", "a derived measure must not go negative"),
+    "DF-22":   ("lint + uilint", "mojibake"),
     # --- assetcheck: the 1.45 asset-reusability corpus ----------------------
     # Pooled from a parallel test of five assets published through a catalog on
     # 1.45.0-SNAPSHOT. `assetcheck` is the install-time layer: these are
@@ -151,6 +104,7 @@ POOLED_COVERAGE = {
     "AR-B07": ("lint", "nested-private-call"),
     "AR-F08": ("lint", "unqualified-system-resource"),
     "AR-N08": ("lint", "rule-topic-package, refining PS-02"),
+    "AR-N22": ("lint", "rule-topic-package: what is never moved"),
     # --- lint ---------------------------------------------------------------
     "NR-03": ("lint", "chained-procedure-call"),
     "NR-05": ("lint", "reserved-var"),
@@ -187,6 +141,8 @@ POOLED_COVERAGE = {
     "PS-16": ("opscheck", "dead_schedules"),
     "NC-01": ("lint", "missing-return-colon + end-terminator"),
     "NC-02": ("lint", "public-modifier"),
+    "PS-05": ("lint", "reserved-var"),
+    "DM-03": ("disproved", ""),
     "NC-04": ("lint", "bare-array-type"),
     "NC-05": ("lint", "when-alias"),
     "NC-07": ("lint", "insert-object-literal"),
@@ -234,52 +190,16 @@ POOLED_COVERAGE = {
 }
 
 
-# Titles are lifted verbatim out of documents written for internal readers, and
-# NOTES.md ships publicly. Anything here that names a deployment, a namespace or
-# a customer is replaced on the way through, so a regeneration cannot quietly
-# put it back. Add to this rather than editing NOTES.md by hand.
 REDACTIONS = [
     ("dev.US", "<deployment>"),
 ]
 
 
 def redact(title):
+    """Apply REDACTIONS to a title before it is printed in NOTES.md."""
     for needle, replacement in REDACTIONS:
         title = title.replace(needle, replacement)
     return title
-
-
-_ID = re.compile(r"^[A-Z]{2}-")
-
-
-def classify(ident, title):
-    """(where, what) for one learning. An id key must match exactly, because a
-    substring match would let DF-1 claim DF-13; any other key is a phrase from
-    the title."""
-    if ident in COVERAGE:
-        return COVERAGE[ident]
-    for key, (where, what) in COVERAGE.items():
-        if not _ID.match(key) and key.lower() in title.lower():
-            return where, what
-    return None, None
-
-
-def _ident(prefix, title, unnumbered):
-    """(id, title without its number) for one heading. See SOURCES."""
-    if prefix == "SC":
-        m = re.match(r"^(\d+)\.\s+(.+)$", title)
-        if m:
-            ident, title = "SC-%02d" % int(m.group(1)), m.group(2)
-        else:
-            unnumbered[0] += 1
-            ident = "SC-A%02d" % unnumbered[0]
-        # A title that cites another note by number now cites its id, so the
-        # reference resolves on the page it is read on.
-        title = re.sub(r"\bnote (\d+)\b",
-                       lambda n: "SC-%02d" % int(n.group(1)), title)
-        return ident, title
-    m = re.match(r"^13\.(\d+)\s+(.+)$", title)
-    return "DF-%02d" % int(m.group(1)), m.group(2)
 
 
 def id_key(ident):
@@ -289,24 +209,6 @@ def id_key(ident):
     order = {"SC": 0, "DF": 1}.get(prefix, 2)
     batch = 0 if rest[:1].isalpha() else 1
     return (order, prefix, batch, int(re.sub(r"\D", "", rest) or 0))
-
-
-def collect():
-    """Every demo-series learning, as (source, id, title, where, what)."""
-    rows = []
-    for label, path, pattern, prefix in SOURCES:
-        if not os.path.exists(path):
-            continue
-        text = io.open(path, encoding="utf-8", errors="replace").read()
-        unnumbered = [0]
-        for title in re.findall(pattern, text, re.M):
-            title = title.strip()
-            if len(title) < 6:
-                continue
-            ident, title = _ident(prefix, redact(title), unnumbered)
-            where, what = classify(ident, title)
-            rows.append((label, ident, title, where, what))
-    return rows
 
 
 def collect_pooled():
@@ -358,109 +260,141 @@ def cell(title, limit, table):
     return title.replace("|", "\\|") if table else title
 
 
-def build():
-    rows = collect()
-    pooled = collect_pooled()
-    # NOTES.md ships as a generated artifact, so anyone who receives this
-    # harness gets the content. Only someone with the original demo series can
-    # REGENERATE the SOURCES half, and running this without those documents
-    # would silently replace its learnings with a shorter file. Refuse instead.
-    # The pooled half ships in learnings/, but rebuilding still needs both.
-    if not rows:
-        raise SystemExit(
-            "none of the source documents are present, so the demo-series half\n"
-            "of the index cannot be rebuilt. NOTES.md already in this folder is\n"
-            "the shipped copy: keep it. To add a learning of your own, open a\n"
-            "pull request adding VANTIQ-LEARNINGS-<initials>.md to learnings/\n"
-            "(see EXTRACT-LEARNINGS.md); NOTES.md is regenerated on merge.")
-    enforced = sorted((r for r in rows if r[3] and r[3] != "convention"),
-                      key=lambda r: id_key(r[1]))
-    convention = sorted((r for r in rows if r[3] == "convention"),
-                        key=lambda r: id_key(r[1]))
-    uncovered = sorted((r for r in rows if not r[3]), key=lambda r: id_key(r[1]))
+# Entries whose claim the evidence did not bear out, in whole or in part. They
+# keep their ids - rules and other entries cite them - and NOTES.md says what
+# the evidence showed, so nobody reads a title the harness knows to be wrong as
+# a fact. Each was found the same way: a rule written from the entry fired on
+# working code, or a sweep counted the construct in code that ships.
+CORRECTIONS = {
+    "DM-03": ("disproved",
+              "The failing call was to `updateAndGet`, which did not exist on that "
+              "instance (DM-10); the arrow was never tested on its own, and `->` "
+              "closures compile in shipping code. SC-18's parse error is `sort()` "
+              "refusing any closure, not the arrow."),
+    "PS-05": ("in part",
+              "`rule` is reserved, and is enforced (SC-A02). `state` is not: it is "
+              "used 70 times in working code across two demos."),
+    "NC-02": ("in part",
+              "`PUBLIC` fails, isolated cleanly, and is enforced. `PRIVATE` is valid: "
+              "820 uses in shipping code."),
+    "DM-10": ("in part",
+              "Version-dependent: `updateAndGet` runs in another namespace (SC-39), "
+              "so confirm the version rather than avoiding the API outright."),
+}
 
-    p_enforced = [r for r in pooled if r[3] and r[3] != "convention"]
-    p_convention = [r for r in pooled if r[3] == "convention"]
-    p_uncovered = [r for r in pooled if not r[3]]
-    authors = sorted(set(r[0] for r in pooled))
+# The same finding, recorded more than once. Across sources that is
+# corroboration - two people hitting one trap independently - and is the
+# strongest evidence the index has. Within one source it is redundancy, kept
+# because both ids are cited.
+SAME_AS = [
+    (("SC-A02", "SC-A03"), "`update` is a reserved word (one document, twice)"),
+    (("SC-A01", "PS-08", "NR-14"),
+     "a `return` inside a block, a `catch` included, does not stop the procedure"),
+    (("DM-06", "NR-01"), "a procedure that does not compile still saves with HTTP 200"),
+    (("NC-09", "NR-02"), "the offline `validateVAIL` check passes code the compiler rejects"),
+    (("SC-44", "SC-47", "DM-08", "NR-23", "NR-24", "PS-09", "PS-10"),
+     "an explicit service interface does not follow its procedures, and a mismatch "
+     "breaks the whole service"),
+    (("NR-20", "PS-22"), "`PUBLISH ... TO TOPIC` is not delivered to WebSocket subscribers"),
+    (("DM-20", "NR-40", "DM-21", "NR-51"),
+     "a token belongs to one namespace, and everything done with it lands there"),
+    (("NC-08", "NR-36"), "server-managed fields have to be stripped before a record "
+                         "is sent back"),
+]
+
+
+def render():
+    """(NOTES.md text, (recorded, enforced, convention, untriaged, disproved))."""
+    rows = collect_pooled()
+    if not rows:
+        raise SystemExit("no learnings files in %s" % POOLED_DIR)
+
+    def key(row):
+        return id_key(row[1])
+
+    disproved = sorted((r for r in rows if r[3] == "disproved"), key=key)
+    enforced = sorted((r for r in rows if r[3] and r[3] not in ("convention", "disproved")),
+                      key=key)
+    convention = sorted((r for r in rows if r[3] == "convention"), key=key)
+    untriaged = sorted((r for r in rows if not r[3]), key=key)
+    files = sorted(set(r[0] for r in rows), key=lambda f: id_key(f + "-00"))
 
     out = []
     # Blank lines around every block. GitHub renders a table that sits directly
     # under a paragraph, but that is GitHub being lenient; other Markdown
     # renderers need the blank line.
-    out.append("# What this platform does that surprises you\n\n")
-    out.append("Generated by `notes_index.py` from the places seven demos wrote "
-               "things down, plus the pooled professional-services corpus in "
-               "`learnings/`. Do not edit by hand: add the note to its source "
-               "and re-run.\n\n")
-    out.append("| | demo series | pooled corpus | total |\n|---|---|---|---|\n")
-    out.append("| recorded learnings | %d | %d | %d |\n"
-               % (len(rows), len(pooled), len(rows) + len(pooled)))
-    out.append("| enforced by a check | %d | %d | %d |\n"
-               % (len(enforced), len(p_enforced), len(enforced) + len(p_enforced)))
-    out.append("| convention only, cannot be checked | %d | %d | %d |\n"
-               % (len(convention), len(p_convention),
-                  len(convention) + len(p_convention)))
-    out.append("| not yet triaged | %d | %d | %d |\n"
-               % (len(uncovered), len(p_uncovered),
-                  len(uncovered) + len(p_uncovered)))
-    out.append("\nEvery row has an id. `SC-` ids are the Supply Chain demo's "
-               "platform notes: `SC-18` to `SC-47` keep that document's own "
-               "numbers, and the notes it records before its numbering begins "
-               "are `SC-A01` onward, in document order. `DF-` ids are the Defense "
-               "demo's defect log, section 13, so `DF-03` is its 13.3. Those two "
-               "documents live with the demo series and are not published here.")
-    if authors:
-        out.append(" %s ids are the pooled corpus, each produced independently "
-                   "with the prompt in `EXTRACT-LEARNINGS.md`; look any of them up "
-                   "in `learnings/`, where the evidence and its provenance live."
-                   % ", ".join("`%s-`" % a for a in authors))
-    out.append("\n")
+    out.append("# Recorded platform behaviours\n\n")
+    out.append("What building on Vantiq through VIA has taught, each entry with the "
+               "evidence that earned it. Generated by `maintainers/notes_index.py` "
+               "from `learnings/`. Do not edit by hand: correct or add the entry in "
+               "its learnings file and re-run.\n\n")
+    out.append("| | total |\n|---|---|\n")
+    out.append("| recorded learnings | %d |\n" % len(rows))
+    out.append("| enforced by a check | %d |\n" % len(enforced))
+    out.append("| convention only, cannot be checked | %d |\n" % len(convention))
+    out.append("| not yet triaged | %d |\n" % len(untriaged))
+    out.append("| disproved by later evidence | %d |\n" % len(disproved))
+    out.append("\nEvery row has an id, and every id is an entry in `learnings/`, "
+               "where its evidence and provenance are. Some titles claim more than "
+               "the evidence bore out; [Corrections](#corrections) lists them, and "
+               "[Recorded more than once](#recorded-more-than-once) groups the "
+               "findings several sources reached independently.\n\n")
+    out.append("| prefix | from | entries | enforced |\n|---|---|---|---|\n")
+    enforced_ids = set(r[1] for r in enforced)
+    for f in files:
+        mine = [r for r in rows if r[0] == f]
+        out.append("| [`%s-`](learnings/VANTIQ-LEARNINGS-%s.md) | %s | %d | %d |\n"
+                   % (f, f, SOURCE.get(f, CONTRIBUTED), len(mine),
+                      sum(1 for r in mine if r[1] in enforced_ids)))
 
-    out.append("\n## Enforced, from the demo series\n\n")
+    out.append("\n## Enforced by a check\n\n")
     out.append("| id | Learning | Layer | Check |\n|---|---|---|---|\n")
-    for _l, ident, title, where, what in enforced:
+    for _f, ident, title, where, what in enforced:
         out.append("| %s | %s | `%s` | `%s` |\n"
                    % (ident, cell(title, 100, True), where, what))
 
-    out.append("\n## Convention only, from the demo series\n\n")
+    out.append("\n## Convention only\n\n")
     out.append("These cannot be detected statically. They belong in the scaffold, "
                "in review, or in a comment next to the code they govern.\n\n")
     out.append("| id | Learning | What to do |\n|---|---|---|\n")
-    for _l, ident, title, _w, what in convention:
+    for _f, ident, title, _w, what in convention:
         out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), what))
-
-    if p_enforced:
-        out.append("\n## Enforced, from the pooled corpus\n\n")
-        out.append("| id | Learning | Layer | Check |\n|---|---|---|---|\n")
-        for _a, ident, title, where, what in sorted(p_enforced, key=lambda r: id_key(r[1])):
-            out.append("| %s | %s | `%s` | `%s` |\n"
-                       % (ident, cell(title, 100, True), where, what))
-
-    if p_convention:
-        out.append("\n## Convention only, from the pooled corpus\n\n")
-        out.append("These cannot be detected statically either, and belong in the "
-                   "same places.\n\n")
-        out.append("| id | Learning | What to do |\n|---|---|---|\n")
-        for _a, ident, title, _w, what in sorted(p_convention, key=lambda r: id_key(r[1])):
-            out.append("| %s | %s | %s |\n"
-                       % (ident, cell(title, 100, True), what))
 
     out.append("\n## Not yet triaged\n\n")
     out.append("Recorded, but nobody has decided whether it is checkable. This "
                "list existing is the point: it shrinks or it explains itself.\n\n")
-    for _l, ident, title, _w, _x in uncovered:
-        out.append("- %s %s\n" % (ident, cell(title, 110, False)))
-    for _a, ident, title, _w, _x in sorted(p_uncovered, key=lambda r: id_key(r[1])):
+    for _f, ident, title, _w, _x in untriaged:
         out.append("- %s %s\n" % (ident, cell(title, 110, False)))
 
-    text = "".join(out)
-    io.open(os.path.join(REPO, "NOTES.md"),
-            "w", encoding="utf-8", newline="\n").write(text)
-    return (len(rows) + len(pooled), len(enforced) + len(p_enforced),
-            len(convention) + len(p_convention), len(uncovered) + len(p_uncovered))
+    titles = dict((r[1], r[2]) for r in rows)
+    out.append("\n## Corrections\n\n")
+    out.append("Entries whose claim the evidence did not bear out, in whole or in "
+               "part. They keep their ids, because rules and other entries cite "
+               "them. Read this before trusting the title.\n\n")
+    out.append("| id | Learning | | What the evidence showed |\n|---|---|---|---|\n")
+    for ident in sorted(CORRECTIONS, key=id_key):
+        status, showed = CORRECTIONS[ident]
+        out.append("| %s | %s | %s | %s |\n"
+                   % (ident, cell(titles[ident], 90, True), status, showed))
+
+    out.append("\n## Recorded more than once\n\n")
+    out.append("The same finding, reached by more than one source. Across sources "
+               "it is corroboration, the strongest evidence this index has.\n\n")
+    for ids, finding in SAME_AS:
+        out.append("- %s: %s\n" % (", ".join(ids), finding))
+
+    return "".join(out), (len(rows), len(enforced), len(convention), len(untriaged),
+                          len(disproved))
+
+
+def build():
+    """Write NOTES.md. Returns (recorded, enforced, convention, untriaged, disproved)."""
+    text, counts = render()
+    io.open(os.path.join(REPO, "NOTES.md"), "w", encoding="utf-8",
+            newline="\n").write(text)
+    return counts
 
 
 if __name__ == "__main__":
-    n, e, c, u = build()
-    print("NOTES.md: %d learnings, %d enforced, %d convention, %d untriaged" % (n, e, c, u))
+    print("NOTES.md: %d learnings, %d enforced, %d convention, %d untriaged, "
+          "%d disproved" % build())
