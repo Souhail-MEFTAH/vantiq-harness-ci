@@ -1440,6 +1440,17 @@ def hook_cases():
                                   session="same-ns"), fake)
         out.append(("a write naming the token's own namespace is read back as usual",
                     "procedures/com.acme.Svc.op" in fake.paths))
+        # Lint needs no server, so a write that cannot be read back still gets it.
+        fake = Consumer()
+        looping = src.replace("return 1", "while (true) {\n    var x = 1\n}\nreturn 1")
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("upsert", {"resource": "procedures", "namespace": "author",
+                                             "instance": {"name": "Svc.op", "script": looping}},
+                                  session="elsewhere-lint"), fake)
+        said = (_json.loads(o) if o else {}).get("hookSpecificOutput", {}) \
+            .get("additionalContext", "")
+        out.append(("and it still lints the source Claude sent",
+                    "could not check this write" in said and "while-loop" in said))
         fake = Fake()       # no way to tell which namespace the token reads
         c, o, e, called = run(hooks.post_tool_use,
                               pay("upsert", {"resource": "procedures", "namespace": "author",

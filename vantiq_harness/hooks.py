@@ -339,6 +339,16 @@ def post_tool_use(payload, make_client=None, env=None):
     # resource - in an author/consumer pair, the installed copy of the same name
     # - and report it clean while the write itself may be broken. A live run
     # found the token in one such workspace reading the consumer namespace.
+    # Lint first: it needs no server, so it is worth reporting even for a
+    # write that cannot be read back.
+    lint_notes = []
+    if script and tool != "delete":
+        for f in check_text(script):
+            if f.rule in SKIP_LINT:
+                continue
+            note = " [note %s]" % f.note if f.note else ""
+            lint_notes.append("line %d, %s%s: %s" % (f.line, f.rule, note, f.message))
+
     named = tool_input.get("namespace") if isinstance(tool_input, dict) else None
     if isinstance(named, str) and named.strip():
         reachable = token_namespace(session, server, project, make_client=make_client)
@@ -348,24 +358,18 @@ def post_tool_use(payload, make_client=None, env=None):
                    % reachable) if reachable else \
                 "the namespace its token reads could not be determined"
             first = counter(session, "elsewhere") == 1
+            text = ("vantiq-harness could not check this write: it named namespace `%s`, "
+                    "and %s. Nothing was read back. Read %s back yourself in `%s` - VIA's "
+                    "selectOne with the same namespace argument - before building on it."
+                    % (named.strip(), why, fqn, named.strip()))
+            if lint_notes:
+                text += "\nLint on the source you sent:\n  " + "\n  ".join(lint_notes)
             return 0, _context(
-                "vantiq-harness could not check this write: it named namespace `%s`, and "
-                "%s. Nothing was read back. Read %s back yourself in `%s` - VIA's "
-                "selectOne with the same namespace argument - before building on it."
-                % (named.strip(), why, fqn, named.strip()),
-                user=("vantiq-harness cannot check VIA writes to another namespace "
-                      "(reported once per session)") if first else None), None
+                text, user=("vantiq-harness cannot check VIA writes to another namespace "
+                            "(reported once per session)") if first else None), None
 
     record_write(session, {"server": server, "kind": kind, "fqn": fqn,
                            "service": service, "deleted": tool == "delete"})
-
-    lint_notes = []
-    if script and tool != "delete":
-        for f in check_text(script):
-            if f.rule in SKIP_LINT:
-                continue
-            note = " [note %s]" % f.note if f.note else ""
-            lint_notes.append("line %d, %s%s: %s" % (f.line, f.rule, note, f.message))
 
     problems, unverified, via = [], [], "?"
     try:
