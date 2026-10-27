@@ -32,8 +32,10 @@ break any of them is a vulnerability.
 - **Only `push` writes to a namespace**, and it names the connection and the
   namespace before it does. `push` also executes one procedure per service it
   touched, and `ops` executes the read-model procedures it measures - the ones
-  you name, or the package's `get*` procedures. No other command executes
-  anything.
+  you name, or the package's `get*` procedures. Every command that connects -
+  `check`, `health`, `ops`, `push` - also executes the platform builtin
+  `Context.buildInfo` once, to name the build it is talking to; it returns the
+  build and changes nothing. The hooks do not call it. Nothing else is executed.
 - **No telemetry.** The harness contacts no host other than the configured
   Vantiq host.
 - **A failing hook never blocks Claude.** A hook that cannot check - no

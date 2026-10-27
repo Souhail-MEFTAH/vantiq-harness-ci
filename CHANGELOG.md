@@ -82,8 +82,16 @@ distribution.
   reported to Claude as unchecked, and Stop says how many there were (AR-F09).
   Found running against a live namespace, whose token read the consumer
   namespace of an author/consumer pair.
-- Commands that talk to a namespace now name it, as the server reports it,
-  beside the connection.
+- Commands that talk to a namespace now name it, and the platform build, as the
+  server reports them, beside the connection. The build comes from the builtin
+  `Context.buildInfo`; a server that will not say gets "could not be
+  determined", not a guess.
+- `ops` printed "could not be called" without the reason, and then projected a
+  day's calls and payload from the read models that had answered - with none
+  answering, a confident zero. It now prints the server's reason, gives no daily
+  figure unless every read model was measured, and exits 1. Its header said
+  "median of 3" while it took the median of five. Found running against a live
+  namespace.
 - `vq.py package` into the directory the harness runs from deleted its own
   package before copying it.
 - `vq.py ui` skipped every file whose name contained `min.` - `admin.html`,

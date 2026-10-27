@@ -136,9 +136,14 @@ Run from the checkout as `python vq.py`, or inside a set-up project as
 | `install <project>`, `package <dest>` | Vendor the files only, or make a standalone copy to hand to someone. | no |
 
 Every command that talks to a namespace names the VIA connection it is using,
-and the namespace its token reads - as the server reports it, not as anything
-local claims - before it reads anything, because reads and writes land in
-whatever namespace the token belongs to.
+the namespace its token reads, and the platform build - all as the server
+reports them, not as anything local claims - before it reads anything, because
+reads and writes land in whatever namespace the token belongs to, and a result
+from one build says little about another. The build comes from executing the
+platform builtin `Context.buildInfo`, which returns it and changes nothing.
+
+`ops` exits 1 if any read model it was asked to measure could not be called,
+and says why; it gives no daily figure unless every one was measured.
 
 Projects built through VIA usually have **no local VAIL at all** - Claude writes
 straight into the namespace - so `check` lints what is deployed by default.
@@ -194,9 +199,11 @@ a time, to confirm a test fails for each.
 
 ## Security and privacy
 
-- The hooks, `check`, `health` and `asset` only read. `ops` executes the
-  read-model procedures it measures. `push` is the one command that writes, and
-  it says so before it does.
+- The hooks, `check`, `health` and `asset` only read, apart from the one
+  builtin every connected command executes to name the build,
+  `Context.buildInfo`, which changes nothing. `ops` executes the read-model
+  procedures it measures. `push` is the one command that writes, and it says so
+  before it does.
 - The harness uses only the token already in Claude Code's MCP configuration for
   the project, sends it only to the Vantiq host that configuration names, and
   never prints it. It sends nothing anywhere else: no telemetry.
@@ -222,8 +229,6 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   works. The gate that would prove it - publish, install into a clean consumer
   namespace, call `healthCheck` - writes to two namespaces, one of which a person
   has to create, so it is not here.
-- It cannot yet name the platform version it is pointed at. VIA's `whoami` tool
-  reports it, but there is no read-only REST request for it.
 - `opscheck` measures. It does not tune; the levers are a judgement call.
 - Of the recorded behaviours, about two thirds have no check: conventions no
   static check can see, and entries not yet triaged. `NOTES.md` counts both.

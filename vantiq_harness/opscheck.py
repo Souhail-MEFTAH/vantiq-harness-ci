@@ -20,7 +20,6 @@ confident number. A projection labelled as a measurement is how a credible demo
 produces an incredible figure.
 """
 import json
-import sys
 import time
 
 from .client import Client, VantiqError
@@ -44,18 +43,21 @@ def time_call(client, fqn, params=None, repeats=5):
     measurement tool that is fooled by cold start will manufacture regressions,
     which is worse than not measuring.
     """
+    # A call that fails returns its reason. This returned a bare None, and on a
+    # live namespace the report printed "could not be called" and nothing a
+    # user could act on.
     for _ in range(WARMUPS):
         try:
             client.execute(fqn, params)
-        except VantiqError:
-            return None
+        except VantiqError as exc:
+            return {"error": str(exc)}
     times, size = [], 0
     for _ in range(repeats):
         t0 = time.time()
         try:
             body = client.execute(fqn, params)
-        except VantiqError:
-            return None
+        except VantiqError as exc:
+            return {"error": str(exc)}
         times.append((time.time() - t0) * 1000.0)
         size = len(json.dumps(body)) if body is not None else 0
     times.sort()
@@ -69,19 +71,21 @@ def poll_cost(client, package, read_models, poll_seconds=4.0, nodes=1):
     An estimate that assumes one node was three times low on a three-node
     cluster, and the correction changed which lever was worth pulling.
     """
-    rows, total_ms, total_bytes = [], 0.0, 0
+    rows, total_ms, total_bytes, failed = [], 0.0, 0, 0
     for name in read_models:
         fqn = "%s.%s" % (package, name)
         r = time_call(client, fqn)
-        if r is None:
-            rows.append((name, None, None))
+        if "error" in r:
+            rows.append((name, None, None, r["error"]))
+            failed += 1
             continue
-        rows.append((name, r["ms"], r["bytes"]))
+        rows.append((name, r["ms"], r["bytes"], None))
         total_ms += r["ms"]
         total_bytes += r["bytes"]
     cycles_per_day = 86400.0 / poll_seconds
     return {
         "rows": rows,
+        "failed": failed,
         "calls_per_cycle": len(read_models),
         "ms_per_cycle": total_ms,
         "bytes_per_cycle": total_bytes,
@@ -236,33 +240,44 @@ def dead_schedules(client, events):
     return out, None
 
 
-def report(repo, package, read_models, poll_seconds=4.0, nodes=1):
+def report(repo, package, read_models, poll_seconds=4.0, nodes=1, client=None):
     """Print what the package costs while nobody is using it.
 
-    The read models a screen polls (warmed, median of three calls), what an
-    idle tab costs per day at `poll_seconds` across `nodes`, and what is
-    scheduled to run whether or not anyone is present, including events
-    fired into a topic nothing subscribes to. Returns the poll cost.
+    The read models a screen polls (three warm-up calls, then the median of
+    five), what an idle tab costs per day at `poll_seconds` across `nodes`, and
+    what is scheduled to run whether or not anyone is present, including events
+    fired into a topic nothing subscribes to. Returns the poll cost, whose
+    `failed` counts the read models that could not be measured.
+
+    `client` defaults to one on the VIA connection in `repo`.
     """
-    client = Client(repo=repo)
+    client = client or Client(repo=repo)
     print("ops check: %s on %s" % (package, client.server))
 
-    print("\nread models, warmed, median of 3")
+    print("\nread models, after %d warm-up calls, median of 5" % WARMUPS)
     cost = poll_cost(client, package, read_models, poll_seconds, nodes)
-    for name, ms, size in cost["rows"]:
+    for name, ms, size, error in cost["rows"]:
         if ms is None:
-            print("  %-28s could not be called" % name)
+            print("  %-28s could not be called: %s" % (name, error[:300]))
         else:
             print("  %-28s %7.0f ms  %8d B" % (name, ms, size))
-    print("  %-28s %7.0f ms  %8d B  per cycle"
-          % ("TOTAL", cost["ms_per_cycle"], cost["bytes_per_cycle"]))
 
     print("\nan idle tab, polling every %.0fs on %d node(s)"
           % (cost["poll_seconds"], cost["nodes"]))
-    print("  %-28s %s" % ("procedure calls per day", "{:,.0f}".format(cost["calls_per_day"])))
-    print("  %-28s %.1f MB" % ("payload per day", cost["mb_per_day"]))
-    print("  measured, not projected: cycle cost times cycles per day. It assumes")
-    print("  the tab stays open and the screen keeps asking, which is what happens.")
+    if cost["failed"]:
+        # A daily figure built from the read models that answered would
+        # understate the screen, and one built from none of them is zero.
+        # Both were printed, as a measurement. Neither is one.
+        print("  no daily figure: %d of %d read model(s) could not be measured"
+              % (cost["failed"], len(cost["rows"])))
+    else:
+        print("  %-28s %7.0f ms  %8d B  per cycle"
+              % ("each poll cycle", cost["ms_per_cycle"], cost["bytes_per_cycle"]))
+        print("  %-28s %s" % ("procedure calls per day",
+                              "{:,.0f}".format(cost["calls_per_day"])))
+        print("  %-28s %.1f MB" % ("payload per day", cost["mb_per_day"]))
+        print("  cycle cost, measured, times cycles per day. It assumes the tab stays")
+        print("  open and the screen keeps asking, which is what happens.")
 
     events, err = scheduled(client)
     print("\nscheduled to run whether or not anyone is present")
@@ -290,10 +305,3 @@ def report(repo, package, read_models, poll_seconds=4.0, nodes=1):
             print("  cannot call a procedure. With no rule on the topic it costs")
             print("  what the line above says and does nothing.")
     return cost
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        print("usage: opscheck.py <repo> <package> [ReadModel ...]")
-        raise SystemExit(2)
-    report(sys.argv[1], sys.argv[2], sys.argv[3:] or ["ApiGateway.getRunState"])

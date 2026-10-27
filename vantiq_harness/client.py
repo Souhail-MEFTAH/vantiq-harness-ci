@@ -258,6 +258,33 @@ def describe_connection(conn):
     return "\n".join(lines)
 
 
+def namespace_line(client):
+    """Which namespace a command reads, as the server says, for its banner.
+
+    The host alone is not enough. A live run named only test.vantiq.com, and the
+    token turned out to read the consumer namespace of an author/consumer pair,
+    where the installed copies live - nothing on screen said so.
+    """
+    try:
+        return "  namespace %s (read off the server: the token decides it)" % client.namespace()
+    except VantiqError as exc:
+        return "  namespace could not be determined: %s" % exc
+
+
+def build_line(client):
+    """Which Vantiq build a command talks to, for its banner.
+
+    A report that does not say which build it was made against cannot be
+    compared with the next one, and most recorded learnings name no version.
+    """
+    b = client.build()
+    if not b:
+        return "  Vantiq build could not be determined"
+    commit = str(b.get("buildCommit") or "")[:7]
+    return "  Vantiq %s%s%s" % (b.get("buildVersion"), (", commit %s" % commit) if commit else "",
+                                (", built %s" % b["buildDate"]) if b.get("buildDate") else "")
+
+
 def creds_from_mcp(repo):
     """(server, token) for `repo`, via find_connection. Kept for existing scripts."""
     conn = find_connection(repo)
@@ -436,6 +463,7 @@ class Client(object):
             self.connection = dict((k, v) for k, v in conn.items() if k != "token")
         self.server, self._token, self.timeout = server, token, timeout
         self._namespace = None
+        self._build = None
 
     # ---------------------------------------------------------------- raw ---
     def raw(self, method, path, body=None, query=None, api=True):
@@ -613,6 +641,28 @@ class Client(object):
                     "Check it by hand before writing anything.")
             self._namespace = ns
         return self._namespace
+
+    def build(self):
+        """The server's build, or None: {"buildVersion", "buildCommit", "buildDate"}.
+
+        From the builtin `Context.buildInfo`, which returns the build and changes
+        nothing. No GET carries it: on 1.45, `/api/v1/status`, `/api/v1/version`,
+        `/resources/version`, `/resources/configurations` and the node records
+        were all probed with a working token, and none names the build. So this
+        is a POST, made once per client.
+
+        Worth the call: the 1.45 test server moved from one snapshot build to a
+        newer one between the asset tests and this harness's first run against
+        it, with the version string unchanged and nothing saying so.
+        """
+        if self._build is None:
+            try:
+                status, body = self.raw("POST", "procedures/Context.buildInfo", {})
+            except VantiqError:
+                status, body = 0, None
+            ok = status == 200 and isinstance(body, dict) and body.get("buildVersion")
+            self._build = body if ok else {}
+        return self._build or None
 
     def assert_namespace(self, expected):
         """Refuse to continue unless the token authenticates to `expected`.

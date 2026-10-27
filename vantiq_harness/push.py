@@ -31,7 +31,8 @@ import os
 import re
 import urllib.parse
 
-from .client import Client, VantiqError, describe_connection, is_not_found
+from .client import (Client, VantiqError, build_line, describe_connection, is_not_found,
+                     namespace_line)
 from .lint import SIG, check_tree
 from .source import blank
 
@@ -256,11 +257,8 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
     # lands in whatever namespace the token belongs to (DM-21, NR-51).
     if client.connection:
         print(describe_connection(client.connection))
-        try:
-            print("  namespace %s (read off the server: the token decides where this "
-                  "push lands)" % client.namespace())
-        except VantiqError as exc:
-            print("  namespace could not be determined: %s" % exc)
+        print(namespace_line(client))
+        print(build_line(client))
 
     # 1. lint
     findings = check_tree(proc_dir)

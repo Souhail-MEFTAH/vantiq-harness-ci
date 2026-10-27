@@ -25,8 +25,8 @@ import os
 import sys
 
 from . import MIN_PYTHON, __version__
-from .client import (Client, VantiqError, describe_connection,
-                     find_connection)
+from .client import (Client, VantiqError, build_line, describe_connection,
+                     find_connection, namespace_line)
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 # The directory holding the package: a checkout, or a project's vendored
@@ -68,20 +68,8 @@ def _client(project):
         raise SystemExit(str(exc))
     print(describe_connection(c.connection))
     print(namespace_line(c))
+    print(build_line(c))
     return c
-
-
-def namespace_line(client):
-    """Which namespace a command reads, as the server says, for its banner.
-
-    The host alone is not enough. A live run named only test.vantiq.com, and the
-    token turned out to read the consumer namespace of an author/consumer pair,
-    where the installed copies live - nothing on screen said so.
-    """
-    try:
-        return "  namespace %s (read off the server: the token decides it)" % client.namespace()
-    except VantiqError as exc:
-        return "  namespace could not be determined: %s" % exc
 
 
 def cmd_check(project, package=None):
@@ -186,8 +174,8 @@ def cmd_ops(project, package=None, *models):
     models = list(models) or [m for m in _guess_read_models(c, package)]
     if not models:
         raise SystemExit("name at least one read model, e.g. ApiGateway.getRunState")
-    opscheck.report(project, package, models)
-    return 0
+    cost = opscheck.report(project, package, models, client=c)
+    return 1 if cost["failed"] else 0
 
 
 def _guess_read_models(client, package):

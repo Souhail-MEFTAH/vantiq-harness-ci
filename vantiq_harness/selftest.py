@@ -996,6 +996,59 @@ def ops_cases():
     dead2, err2 = dead_schedules(_Rules([{"name": "onTick"}]), events)
     out.append(("rules with no readable body are refused, not read as all-dead",
                 bool(err2) and not dead2))
+
+    # The poll report, found wrong live: a read model that could not be called
+    # was printed with no reason, and the day was projected from what was left,
+    # which with nothing left was a confident zero.
+    import contextlib
+    from . import cli, opscheck
+    from .client import VantiqError
+
+    class _Server(object):
+        server = "https://example.invalid"
+
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, fqn, params=None):
+            self.calls.append(fqn)
+            if fqn.endswith(".missing"):
+                raise VantiqError("%s -> 400: io.vantiq.resource.not.found" % fqn)
+            return {"ok": True}
+
+        def select(self, resource, **kw):
+            return []
+
+    server = _Server()
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        cost = opscheck.report(None, "com.acme", ["Svc.getState", "Svc.missing"],
+                               client=server)
+    said = buf.getvalue()
+    out.append(("a read model that cannot be called says why",
+                "Svc.missing" in said and "resource.not.found" in said))
+    out.append(("and no daily figure is projected from the ones that answered",
+                cost["failed"] == 1 and "per day" not in said
+                and "no daily figure: 1 of 2" in said))
+    # Pinned, not read off the constant: one warm-up let cold start pass for a
+    # 1630ms regression that did not exist (see time_call).
+    out.append(("three warm-up calls, then five timed, and the report says so",
+                "after 3 warm-up calls, median of 5" in said
+                and server.calls.count("com.acme.Svc.getState") == 3 + 5))
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        cost = opscheck.report(None, "com.acme", ["Svc.getState"], client=_Server())
+    out.append(("with every read model measured, the day is projected",
+                not cost["failed"] and "procedure calls per day" in buf.getvalue()
+                and "21,600" in buf.getvalue()))
+
+    real_client, cli._client = cli._client, lambda project: _Server()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            failed = cli.main(["ops", ".", "com.acme", "Svc.missing"])
+            fine = cli.main(["ops", ".", "com.acme", "Svc.getState"])
+    finally:
+        cli._client = real_client
+    out.append(("`ops` exits 1 when a read model could not be measured, 0 when all were",
+                failed == 1 and fine == 0))
     return out
 
 
@@ -1779,6 +1832,30 @@ def cli_cases():
             code = cli.main(["check"])
         out.append(("wrong arguments are reported as such, with exit status 2",
                     code == 2 and "wrong arguments" in buf.getvalue()))
+
+        # The banner names the build, from Context.buildInfo, and says so when
+        # the server will not tell it.
+        from .client import Client as _Client
+
+        class BuildClient(_Client):
+            def __init__(self, reply):
+                self._build, self.reply, self.calls = None, reply, []
+
+            def raw(self, method, path, body=None, query=None, api=True):
+                self.calls.append((method, path))
+                return self.reply
+
+        bc = BuildClient((200, {"buildVersion": "1.45.0-SNAPSHOT",
+                                "buildCommit": "59dfc4dd6ff1745730e593a1453fa5070bf0c306",
+                                "buildDate": "Thu Oct 22 22:27:13 UTC 2026"}))
+        line = cli.build_line(bc)
+        cli.build_line(bc)
+        out.append(("the banner names the build and its commit (%s)" % line.strip()[:40],
+                    "1.45.0-SNAPSHOT" in line and "59dfc4d" in line
+                    and bc.calls == [("POST", "procedures/Context.buildInfo")]))
+        refused = cli.build_line(BuildClient((403, [{"code": "io.vantiq.authorization"}])))
+        out.append(("a server that will not say gives an honest banner, not a guess",
+                    "could not be determined" in refused))
 
         # The drift gate tells the user to re-run with --allow-drift. Until it
         # was a flag, nothing on the command line could pass it.
