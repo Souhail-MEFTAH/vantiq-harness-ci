@@ -250,11 +250,22 @@ only:
 - not-found answered HTTP 400 with `io.vantiq.resource.not.found`, which is what
   `push` relies on (NR-33).
 
-Not yet exercised against a live server:
+On 2026-10-26, on the same build (1.45.0-SNAPSHOT, commit 59dfc4d), `push` and
+`ops` wrote to and executed a scratch package in the token's own namespace, which
+was deleted afterwards and confirmed gone:
 
-- the hooks inside a real Claude Code session;
-- `push` and `ops`, which write and execute. Their gates are tested against a
-  fake server.
+- a clean push passed every gate and executed the service it touched;
+- a changed signature on a service with an explicit interface was refused by
+  the drift gate with nothing written, and `--allow-drift` rebuilt the
+  interface;
+- a procedure that does not compile was accepted by the server with HTTP 200
+  and still failed the push, at the `vailErrors` gate;
+- `ops` timed a read model after warm-up and projected its day; with a read
+  model that could not be called, it printed the server's reason, gave no daily
+  figure, and exited 1.
+
+Not yet exercised against a live server: the hooks inside a real Claude Code
+session. They have been run exactly as Claude Code runs them, outside one.
 
 The 1.45 entries (`AR-`) are one pre-release build on one host, and several are
 defects expected to change.

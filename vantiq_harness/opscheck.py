@@ -258,7 +258,9 @@ def report(repo, package, read_models, poll_seconds=4.0, nodes=1, client=None):
     cost = poll_cost(client, package, read_models, poll_seconds, nodes)
     for name, ms, size, error in cost["rows"]:
         if ms is None:
-            print("  %-28s could not be called: %s" % (name, error[:300]))
+            # Whole: Client.execute already bounds it, and cutting it shorter
+            # cut the second error code - the one naming the cause - mid-word.
+            print("  %-28s could not be called: %s" % (name, error))
         else:
             print("  %-28s %7.0f ms  %8d B" % (name, ms, size))
 
