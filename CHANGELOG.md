@@ -86,6 +86,13 @@ distribution.
   server reports them, beside the connection. The build comes from the builtin
   `Context.buildInfo`; a server that will not say gets "could not be
   determined", not a guess.
+- The PostToolUse hook skipped the commonest VIA write: the script alone,
+  which the server names from its header. It looked for the name in the input
+  and in the record VIA returned, and could not read the record, because VIA
+  follows it with a text block of its own. A procedure that did not compile
+  went unreported. Found in a real Claude Code session.
+- The hooks took a procedure's package for its service when the procedure had
+  none, and Stop then counted reading that missing service as a clean read.
 - `ops` printed "could not be called" without the reason, and then projected a
   day's calls and payload from the read models that had answered - with none
   answering, a confident zero. It now prints the server's reason, gives no daily

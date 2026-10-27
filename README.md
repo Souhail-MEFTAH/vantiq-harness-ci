@@ -6,7 +6,7 @@ Vantiq through **Vantiq VIA**, the platform's MCP server.
 VIA lets Claude build straight into a namespace, and that is where the time goes:
 VIA reports success, and what Claude built is still broken. The service does not
 compile, or something fails later, somewhere else. This harness makes the
-platform prove the work instead. It reads back every write as it happens, checks
+platform prove the work instead. It reads back each VAIL write as it happens, checks
 compile state at the procedure *and* the service level, lints what is actually
 deployed, checks that an assembly will install before anyone tries to, and
 carries the recorded platform behaviours that explain why something that should
@@ -220,6 +220,9 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - The hooks never execute anything, because running a procedure can have side
   effects and a hook must not. They also skip a VIA update addressed by a query
   rather than a name, since they cannot tell which resource it changed.
+- The hooks watch VIA's `upsert`, `insert`, `update` and `delete`. VAIL that
+  reaches a namespace another way - `restoreFromSnapshot`, say - is not read
+  back as it lands; `check` and `health` still see it.
 - The hooks read back over REST, which reaches only the namespace the token
   belongs to. A VIA write that names a different namespace is reported to
   Claude as unchecked rather than read back in the wrong one, where a resource
@@ -264,8 +267,13 @@ was deleted afterwards and confirmed gone:
   model that could not be called, it printed the server's reason, gave no daily
   figure, and exited 1.
 
-Not yet exercised against a live server: the hooks inside a real Claude Code
-session. They have been run exactly as Claude Code runs them, outside one.
+The same day, the hooks ran inside real Claude Code sessions (the CLI,
+headless) in a project set up by `init`, with Claude writing through VIA. The
+first session found that they skipped the commonest VIA write - the script
+alone, which the server names from its header - so a procedure that did not
+compile went unreported. Fixed, and re-run: Claude wrote a procedure that did
+not compile in exactly that form, and the hook told it so, with the line and
+column, before its next step. The hooks' saved state held no credential.
 
 The 1.45 entries (`AR-`) are one pre-release build on one host, and several are
 defects expected to change.

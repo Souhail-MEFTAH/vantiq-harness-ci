@@ -44,7 +44,7 @@ import urllib.parse
 from .client import (Client, VantiqError, describe_connection,
                     find_connection, find_connection_named, is_not_found,
                     vantiq_connection_names)
-from .lint import check_text
+from .lint import SIG, check_text
 
 # VIA exposes generic tools rather than one per resource. Of 461 local
 # sessions, every VAIL write went through one of these four, with the resource
@@ -85,9 +85,18 @@ def kind_of(resource):
 
 
 def _json(text):
+    """The JSON value text STARTS with, ignoring anything after it.
+
+    VIA follows the record of an upsert with text of its own - "REMINDER:
+    Procedure or rule upserted..." - as a second content block. Joined, the two
+    are not JSON, and parsing them whole lost the record on every upsert in a
+    live session (2026-10-26, test.vantiq.com 1.45.0-SNAPSHOT).
+    """
+    if not isinstance(text, str):
+        return None
     try:
-        return json.loads(text)
-    except (TypeError, ValueError):
+        return json.JSONDecoder().raw_decode(text.lstrip())[0]
+    except ValueError:
         return None
 
 
@@ -118,14 +127,30 @@ def _package(script):
     return m.group(1) if m else None
 
 
+_RULE = re.compile(r"^[ \t]*RULE\s+([\w.]+)", re.M | re.I)
+
+
+def _declared(kind, script):
+    """The name a script declares: `Svc.op` or `op` for a procedure, a rule's name."""
+    m = (SIG if kind == "procedures" else _RULE if kind == "rules" else None)
+    m = m.search(script or "") if m else None
+    return m.group(1) if m else None
+
+
 def target(tool, tool_input, tool_response):
     """(kind, fqn, service, script) for a VAIL write this hook can identify, or None.
 
     Procedure names arrive in every form VIA accepts - `Service.op`, fully
-    qualified, bare with the service in `serviceName` - so the qualified name is
-    rebuilt from whatever is present, preferring the record VIA returned. An
-    update addressed by a query rather than a name is not identifiable, and is
+    qualified, bare with the service in `serviceName`, or not at all, the
+    server naming it from the script - so the qualified name is rebuilt from
+    whatever is present, preferring the record VIA returned. An update
+    addressed by a query rather than a name is not identifiable, and is
     skipped rather than guessed at.
+
+    A procedure need not belong to a service. Its service is taken from the
+    record, the input, or the script's header (`PROCEDURE Svc.op` is in one,
+    `PROCEDURE op` is not), and guessed from the name only when none of those
+    is there.
     """
     kind = kind_of(tool_input.get("resource"))
     if kind not in VAIL_KINDS:
@@ -134,20 +159,36 @@ def target(tool, tool_input, tool_response):
     body = body if isinstance(body, dict) else {}
     script = body.get("script") if isinstance(body.get("script"), str) else None
     rec = _record(tool_response) or {}
+    package = _package(script)
+    declared = _declared(kind, script)
     name = rec.get("name") or body.get("name") or tool_input.get("resourceId")
+    if not name and declared and tool in ("upsert", "insert"):
+        # The usual VIA write sends the script alone, and the server names the
+        # resource from its header. A live session wrote two procedures this
+        # way, and with the record lost too, the hook skipped both - one of
+        # them a procedure that did not compile.
+        name = declared
     if not isinstance(name, str) or not name.strip():
         return None
     name = name.strip()
-    service = rec.get("serviceName") or body.get("serviceName")
-    package = _package(script)
 
     if kind != "procedures":
         if "." not in name and package:
             name = "%s.%s" % (package, name)
         return kind, name, None, script
 
+    if "serviceName" in rec:
+        service = rec.get("serviceName")
+        if service:
+            return kind, "%s.%s" % (service, name.split(".")[-1]), service, script
+        return kind, ("%s.%s" % (package, name)) if package and "." not in name else name, \
+            None, script
+    service = body.get("serviceName")
     if service:
         return kind, "%s.%s" % (service, name.split(".")[-1]), service, script
+    if declared and "." not in declared:
+        short = name.split(".")[-1]
+        return kind, ("%s.%s" % (package, short)) if package else name, None, script
     dots = name.count(".")
     if dots >= 2:
         return kind, name, name.rsplit(".", 1)[0], script
@@ -472,6 +513,11 @@ def stop(payload, make_client=None, env=None):
                     skipped += 1
                     continue
                 errs = read_errors(client, kind, fqn)
+                if errs is None and kind == "services":
+                    # A name taken for a service that is not one - a deleted
+                    # procedure's package, say. Nothing was read, so nothing is
+                    # reported clean on its account.
+                    continue
                 checked += 1
                 if errs:
                     problems.append(("%s %s" % (kind[:-1], fqn), errs))
@@ -502,6 +548,13 @@ def stop(payload, make_client=None, env=None):
                      "out of scope, say so plainly to the user and finish.")
         return 0, json.dumps({"decision": "block", "reason": "\n".join(lines)}), None
 
+    if not checked and not skipped:
+        # Everything written was deleted again, and none of it was in a
+        # service: nothing is left to read, which is not the same as clean.
+        if elsewhere:
+            return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
+                                  "wrote through VIA could be read back." + unreached}), None
+        return 0, None, None
     whose = ("the VIA writes this session made in its token's namespace"
              if elsewhere else "this session's VIA writes")
     return 0, json.dumps({"systemMessage":

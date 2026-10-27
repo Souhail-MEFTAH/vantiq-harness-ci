@@ -1575,6 +1575,58 @@ def hook_cases():
                     T("update", {"resource": "procedures", "qual": {"name": "op"},
                                  "updates": {"script": src}}, None) is None))
 
+        # --- the shapes a real Claude Code session produced ------------------
+        # test.vantiq.com, 1.45.0-SNAPSHOT, 2026-10-26. Claude sent the script
+        # alone and the server named the procedure from it; VIA answered with
+        # the record and then a REMINDER block of its own. The hook skipped
+        # both writes, one of which did not compile, and called the session's
+        # package a service.
+        def named(*a):
+            hit = T(*a)
+            return hit[1:3] if hit else None
+
+        plain = "package com.acme\n\nPROCEDURE plainOp()\nvar x = ((1)\nreturn x\n"
+        script_only = {"resource": "system.procedures", "instance": {"script": plain}}
+        record = {"type": "text", "text": _json.dumps(
+            {"name": "com.acme.plainOp", "serviceName": None, "script": plain})}
+        reminder = {"type": "text", "text": "REMINDER: Procedure or rule upserted. Before "
+                    "reporting this task as complete you MUST (1) selectOne the procedure "
+                    "and then its service to check vailErrors"}
+        out.append(("a record followed by VIA's REMINDER block is still read",
+                    named("upsert", script_only, [record, reminder])
+                    == ("com.acme.plainOp", None)))
+        out.append(("and so is the same text arriving as one string",
+                    named("upsert", script_only, record["text"] + "\n" + reminder["text"])
+                    == ("com.acme.plainOp", None)))
+        out.append(("a script sent with no name is named from its header, as the server does",
+                    named("upsert", script_only, None) == ("com.acme.plainOp", None)))
+        out.append(("a record saying serviceName: null means no service, whatever the name",
+                    named("upsert", {"resource": "procedures",
+                                     "instance": {"name": "com.acme.plainOp"}},
+                          [record, reminder]) == ("com.acme.plainOp", None)))
+        out.append(("so does a header with no service in it, with no record",
+                    named("upsert", {"resource": "procedures", "instance":
+                                     {"name": "com.acme.plainOp", "script": plain}},
+                          None) == ("com.acme.plainOp", None)))
+        out.append(("and a service procedure's header names its service",
+                    named("upsert", {"resource": "procedures", "instance": {"script": src}},
+                          None) == ("com.acme.Svc.op", "com.acme.Svc")))
+        fake = Fake(errors={"procedures/com.acme.plainOp": err})
+        c, o, e, _ = run(hooks.post_tool_use, pay("upsert", script_only, [record, reminder],
+                                                  session="live-shape"), fake)
+        out.append(("that write, not compiling, goes back to Claude, and no package is "
+                    "read as a service",
+                    c == 2 and "boom" in (e or "")
+                    and fake.paths == ["procedures/com.acme.plainOp"]))
+        for name in ("com.acme.plainA", "com.acme.plainB"):
+            run(hooks.post_tool_use, pay("delete", {"resource": "system.procedures",
+                                                    "resourceId": name}, "1",
+                                         session="deleted-plain"))
+        fake = Fake(missing={"services/com.acme"})
+        c, o, e, _ = run(hooks.stop, {"session_id": "deleted-plain"}, fake)
+        out.append(("a session that deleted all it wrote is not called clean at Stop",
+                    c == 0 and not o and fake.paths == ["services/com.acme"]))
+
         # --- a failure of the hook never blocks ---------------------------
         fake = Fake(fail="connection refused")
         c1, o1, e1, _ = run(hooks.post_tool_use,
