@@ -26,9 +26,20 @@ Among the things this encodes, each of which cost time to learn:
 import json
 import os
 import re
-import urllib.error
+import time
 import urllib.parse
-import urllib.request
+
+from . import __version__
+
+# The network modules - http.client, ssl, urllib.request - are imported where a
+# request is made. The Stop hook runs at the end of every turn and usually has
+# nothing to read; importing them cost it most of its 0.26 s.
+
+# A kept connection idle longer than this is reopened before a WRITE. A GET on a
+# connection the server has closed is sent again; a write never is, because the
+# server may already have applied it.
+IDLE_REUSE = 15             # seconds
+POOL_SIZE = 8               # open connections kept per client, one per thread
 
 
 class VantiqError(RuntimeError):
@@ -438,6 +449,33 @@ def _modal(values):
     return max(counts.items(), key=lambda kv: kv[1])[0]
 
 
+def _open(parts, timeout):
+    """A new connection to the host in `parts`, verified as urllib verified it."""
+    import http.client
+    if parts.scheme == "https":
+        import ssl
+        return http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout,
+                                           context=ssl.create_default_context())
+    return http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
+
+
+def _dropped(conn):
+    """True when a kept connection can no longer be used as it is.
+
+    An idle connection the server has closed reads as ready: its end-of-file
+    is waiting. Sending on it would fail, and a write that fails there cannot
+    be retried. A false alarm costs only a new connection.
+    """
+    import select
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        return True
+    try:
+        return bool(select.select([sock], [], [], 0)[0])
+    except (OSError, ValueError):
+        return True
+
+
 def error_text(body):
     """The `code: message` pairs of a Vantiq error body, joined for display."""
     rows = body if isinstance(body, list) else [body]
@@ -464,6 +502,9 @@ class Client(object):
         self.server, self._token, self.timeout = server, token, timeout
         self._namespace = None
         self._build = None
+        self._idle = []             # (connection, when it was last used)
+        self._lock = None
+        self._proxied = None
 
     # ---------------------------------------------------------------- raw ---
     def raw(self, method, path, body=None, query=None, api=True):
@@ -471,6 +512,10 @@ class Client(object):
 
         Refuses before sending a path or POST body that matches a recorded trap
         (see _path_trap and body_trap), raising VantiqError.
+
+        A failure to get any answer - a refused connection, a timeout - is status
+        0. A timeout usually means a write LANDED: the caller must re-read before
+        retrying, or it will double-apply.
         """
         if api:
             trap = _path_trap(path, method)
@@ -484,29 +529,111 @@ class Client(object):
         if query:
             url += "?" + urllib.parse.urlencode(query)
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", "Bearer " + self._token)
+        headers = {"Authorization": "Bearer " + self._token,
+                   "User-Agent": "vantiq-harness/" + __version__}
         if data is not None:
-            req.add_header("Content-Type", "application/json")
+            headers["Content-Type"] = "application/json"
+        if self._through_proxy(url):
+            status, raw = self._send_urllib(method, url, data, headers)
+        else:
+            status, raw = self._send_kept(method, url, data, headers)
+            if status in (301, 302, 303, 307, 308) and method == "GET":
+                # urllib followed redirects; a kept connection does not. A GET
+                # is safe to send again the old way.
+                status, raw = self._send_urllib(method, url, data, headers)
+        if status == 0 or isinstance(raw, str):
+            return status, raw
+        if not raw.strip():
+            return status, None
+        try:
+            return status, json.loads(raw)
+        except ValueError:
+            return status, raw.decode("utf-8", "replace")
+
+    def close(self):
+        """Close the connections this client keeps open."""
+        while self._idle:
+            self._idle.pop()[0].close()
+
+    def _through_proxy(self, url):
+        """True when the system routes this host through a proxy.
+
+        Those requests go through urllib, as every request did before, so a
+        proxy - from the environment or, on Windows, the registry - is honoured
+        exactly as it was. Decided once per client.
+        """
+        if self._proxied is None:
+            import urllib.request
+            parts = urllib.parse.urlsplit(url)
+            self._proxied = bool(urllib.request.getproxies().get(parts.scheme)) \
+                and not urllib.request.proxy_bypass(parts.hostname or "")
+        return self._proxied
+
+    def _send_urllib(self, method, url, data, headers):
+        """(status, body bytes) through urllib: the proxy path, and redirects."""
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
-                if not raw.strip():
-                    return resp.status, None
-                try:
-                    return resp.status, json.loads(raw)
-                except ValueError:
-                    return resp.status, raw.decode("utf-8", "replace")
+                return resp.status, resp.read()
         except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", "replace")
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, raw
+            return exc.code, exc.read()
         except urllib.error.URLError as exc:
-            # A timeout usually means the write LANDED. The caller must re-read
-            # before retrying, or it will double-apply.
             return 0, str(exc)
+
+    def _send_kept(self, method, url, data, headers):
+        """(status, body bytes) over a kept connection.
+
+        A new HTTPS connection to test.vantiq.com took 840 ms a request; one kept
+        open, 230 ms. The hooks read up to dozens of resources a run, so they
+        were spending most of their time opening connections.
+        """
+        import http.client
+        import socket
+        parts = urllib.parse.urlsplit(url)
+        target = parts.path + ("?" + parts.query if parts.query else "")
+        for attempt in (1, 2):
+            conn, reused = self._take(parts, method)
+            try:
+                conn.request(method, target, body=data, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+            except (TimeoutError, socket.timeout):     # distinct classes before 3.10
+                conn.close()
+                return 0, "timed out: no answer in %ss" % self.timeout
+            except (OSError, http.client.HTTPException) as exc:
+                conn.close()
+                if reused and method == "GET" and attempt == 1:
+                    continue        # the server had closed it; only a read is safe to resend
+                return 0, "%s: %s" % (type(exc).__name__, exc)
+            self._give(conn, resp)
+            return resp.status, raw
+
+    def _take(self, parts, method):
+        """(connection, reused): a kept one if it is still usable, else a new one."""
+        import threading
+        if self._lock is None:
+            self._lock = threading.Lock()
+        with self._lock:
+            while self._idle:
+                conn, last = self._idle.pop()
+                old = method != "GET" and time.monotonic() - last > IDLE_REUSE
+                if old or _dropped(conn):
+                    conn.close()
+                    continue
+                return conn, True
+        return _open(parts, self.timeout), False
+
+    def _give(self, conn, resp):
+        if resp.will_close:
+            conn.close()
+            return
+        with self._lock:
+            if len(self._idle) < POOL_SIZE:
+                self._idle.append((conn, time.monotonic()))
+                return
+        conn.close()
 
     def call(self, method, path, body=None, query=None, api=True):
         """raw(), with an error inside a 200 raised rather than returned."""

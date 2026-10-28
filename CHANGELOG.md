@@ -58,6 +58,14 @@ distribution.
   DM-03 was listed as an untriaged learning although the harness had recorded
   its disproof.
 
+- The client keeps its connections open. A new HTTPS connection was most of
+  every request: 840 ms a GET against test.vantiq.com, 280 ms over a kept one.
+  A read on a connection the server has closed is sent again; a write never
+  is. A configured proxy is used exactly as before.
+- `ops` timings no longer include opening a connection for every call, which a
+  screen polling the platform does not pay either. Earlier figures were high by
+  roughly 0.4 s a call.
+
 ### Fixed
 
 - `push` counted a rejected token (401, 403) as proof that a service assembled.

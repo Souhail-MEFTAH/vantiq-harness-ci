@@ -2414,6 +2414,156 @@ def _rule_results():
 
 # Every group, in run order. tests/test_selftest.py parametrizes over this, so a
 # group added here is picked up by pytest and CI with no second list to update.
+def transport_cases():
+    """The client's connections, against a stand-in server on this machine.
+
+    Opening a connection was most of the hooks' time, so connections are kept
+    and reused. These hold that one is reused; that a dead one is replaced,
+    and a READ sent again; that a WRITE is never sent twice; and that a proxy
+    and a redirect are honoured as urllib honoured them.
+    """
+    import contextlib
+    import http.server
+    import json as _json
+    import threading
+    import time as _time
+    from .client import Client
+
+    seen = {"connections": 0, "requests": []}
+    mode = {}
+    lock = threading.Lock()
+
+    class StandIn(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            with lock:
+                seen["connections"] += 1
+            http.server.BaseHTTPRequestHandler.setup(self)
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body, headers=()):
+            data = b"" if body is None else _json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            if mode.pop("close_after", False):
+                self.close_connection = True    # as a server closing an idle connection
+
+        def answer(self, method):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            seen["requests"].append((method, self.path, self.headers.get("Authorization")))
+            if mode.get("hang_up") == method:
+                mode.pop("hang_up")
+                self.close_connection = True    # read the request, then hang up unanswered
+                return
+            if self.path.startswith("http://"):
+                return self.reply(200, {"via": "proxy"})
+            if self.path.endswith("/moved"):
+                return self.reply(302, None, [("Location", "/api/v1/resources/procedures/x")])
+            if self.path.endswith("/missing"):
+                return self.reply(400, [{"code": "io.vantiq.resource.not.found",
+                                         "message": "m"}])
+            return self.reply(200, {"name": self.path.rsplit("/", 1)[-1]})
+
+        def do_GET(self):
+            self.answer("GET")
+
+        def do_POST(self):
+            self.answer("POST")
+
+    @contextlib.contextmanager
+    def proxies(**values):
+        """The *_proxy environment, replaced for the duration. With any of them
+        set, urllib reads only the environment - not the Windows registry - so
+        the result does not depend on the machine running the test. urllib
+        reads it once, into the opener it builds on first use, so that opener
+        is dropped on the way in and out."""
+        import urllib.request
+
+        def ours():
+            return [k for k in os.environ if k.lower().endswith("_proxy")]
+        saved = dict((k, os.environ[k]) for k in ours())
+        for k in ours():
+            del os.environ[k]
+        os.environ.update(values)
+        urllib.request.install_opener(None)
+        try:
+            yield
+        finally:
+            for k in ours():
+                del os.environ[k]
+            os.environ.update(saved)
+            urllib.request.install_opener(None)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = "http://127.0.0.1:%d" % server.server_address[1]
+    out = []
+
+    def posts():
+        return len([r for r in seen["requests"] if r[0] == "POST"])
+
+    try:
+        with proxies(NO_PROXY="127.0.0.1,localhost"):
+            c = Client(server=here, token="t", timeout=5)
+            got = [c.raw("GET", "procedures/p%d" % i) for i in range(10)]
+            gone = c.raw("GET", "procedures/missing")
+            out.append(("ten reads share one connection (%d opened)" % seen["connections"],
+                        seen["connections"] == 1
+                        and all(s == 200 and b["name"] == "p%d" % i
+                                for i, (s, b) in enumerate(got))))
+            out.append(("an error status and its body come back as before",
+                        gone[0] == 400 and gone[1][0]["code"] == "io.vantiq.resource.not.found"
+                        and seen["requests"][0][2] == "Bearer t"))
+
+            mode["hang_up"] = "GET"
+            before = seen["connections"]
+            s, b = c.raw("GET", "procedures/again")
+            out.append(("a read the server hung up on is sent again, on a new connection",
+                        s == 200 and b["name"] == "again" and seen["connections"] == before + 1))
+
+            mode["hang_up"] = "POST"
+            sent = posts()
+            s, b = c.raw("POST", "procedures", {"name": "p"})
+            out.append(("a write that got no answer is not sent again (status %s)" % s,
+                        s == 0 and posts() == sent + 1))
+
+            mode["close_after"] = True
+            c.raw("GET", "procedures/then-closed")
+            _time.sleep(0.2)
+            sent = posts()
+            s, b = c.raw("POST", "procedures", {"name": "p"})
+            out.append(("a connection the server closed while idle is replaced before a write",
+                        s == 200 and posts() == sent + 1))
+
+            s, b = c.raw("GET", "procedures/moved")
+            out.append(("a redirect on a read is followed, as urllib followed it",
+                        s == 200 and b == {"name": "x"}))
+            c.close()
+
+            s, b = Client(server="http://127.0.0.1:1", token="t", timeout=5).raw("GET", "x")
+            out.append(("no server at all is status 0, with the reason",
+                        s == 0 and isinstance(b, str) and len(b) > 5))
+
+        with proxies(HTTP_PROXY=here, NO_PROXY="127.0.0.1,localhost"):
+            s, b = Client(server="http://vantiq.invalid", token="t", timeout=5).raw("GET", "x")
+            out.append(("a proxy set in the environment is used, as urllib used it",
+                        s == 200 and b == {"via": "proxy"}))
+    finally:
+        server.shutdown()
+        server.server_close()
+    return out
+
+
 GROUPS = (
     ("rule cases", _rule_results),
     ("blanking", blanking_cases),
@@ -2427,6 +2577,7 @@ GROUPS = (
     ("copies", copy_cases),
     ("command line", cli_cases),
     ("REST traps", client_cases),
+    ("kept connections", transport_cases),
     ("scheduled events", ops_cases),
     ("console", ui_cases),
 )
