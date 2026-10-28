@@ -17,7 +17,12 @@ if sys.version_info < (3, 9):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from vantiq_harness.cli import main  # noqa: E402
-
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["hook"]:
+        # The installed hooks: after every VIA write, and at the end of every
+        # turn. They go straight to their handler, without the command line's
+        # imports, which were most of a quiet turn's cost.
+        from vantiq_harness.hooks import main as hook_main
+        sys.exit(hook_main(sys.argv[1:]))
+    from vantiq_harness.cli import main
     sys.exit(main(sys.argv[1:]))

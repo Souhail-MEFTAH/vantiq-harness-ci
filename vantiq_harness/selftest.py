@@ -1520,7 +1520,7 @@ def hook_cases():
                          pay("upsert", {"resource": "system.procedures",
                                         "instance": {"name": "Svc.op", "script": src}}), fake)
         out.append(("a clean write is silent and reads back procedure and service",
-                    c == 0 and not o and not e and fake.paths ==
+                    c == 0 and not o and not e and sorted(fake.paths) ==
                     ["procedures/com.acme.Svc.op", "services/com.acme.Svc"]))
 
         fake = Fake(errors={"procedures/com.acme.Svc.op": err})
@@ -1651,10 +1651,14 @@ def hook_cases():
                                      session="stop"))
         bad = Fake(errors={"procedures/com.acme.Svc.op": err})
         results = [run(hooks.stop, {"session_id": "stop"}, bad)[1] for _ in range(3)]
-        decisions = [_json.loads(r).get("decision") for r in results]
+        decisions = [(_json.loads(r) if r else {}).get("decision") for r in results]
         out.append(("Stop refuses to finish on a compile error, at most twice",
                     decisions == ["block", "block", None]
-                    and "Not blocking again" in results[2]))
+                    and "Not blocking again" in (results[2] or "")))
+        later = Fake(errors={"procedures/com.acme.Svc.op": err})
+        c, o, e, _ = run(hooks.stop, {"session_id": "stop"}, later)
+        out.append(("and once it has let the session end, says it once, not every turn",
+                    not o and not later.paths))
 
         run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
                                                 {"name": "Svc.op", "script": src}},
@@ -1678,6 +1682,99 @@ def hook_cases():
         run(hooks.stop, {"session_id": "deleted"}, fake)
         out.append(("a deleted procedure is not re-read, but its service is",
                     fake.paths == ["services/com.acme.Svc"]))
+
+        # --- latency: Stop reads only when something changed, and in parallel
+        # Measured on test.vantiq.com before this: 1.8 s after every write, and
+        # at the end of EVERY turn 1.8 s to 16 s, growing with what the session
+        # had written, for an answer that could not have changed.
+        import threading as _threading
+        import time as _time
+
+        class Slow(Fake):
+            """A Fake that takes 50 ms a read and remembers the most at once."""
+            def __init__(self, **kw):
+                Fake.__init__(self, **kw)
+                self.inflight, self.most, self.guard = 0, 0, _threading.Lock()
+
+            def raw(self, method, path, body=None, query=None, api=True):
+                with self.guard:
+                    self.inflight += 1
+                    self.most = max(self.most, self.inflight)
+                _time.sleep(0.05)
+                try:
+                    return Fake.raw(self, method, path, body, query, api)
+                finally:
+                    with self.guard:
+                        self.inflight -= 1
+
+        slow = Slow()
+        run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
+                                                {"name": "Svc.op", "script": src}},
+                                     session="ptu-parallel"), slow)
+        out.append(("a write's procedure and its service are read at the same time",
+                    slow.most == 2 and len(slow.paths) == 2))
+        for i in range(4):
+            op = "Svc.op%d" % i
+            run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
+                                                    {"name": op,
+                                                     "script": src.replace("Svc.op", op)}},
+                                         session="turns"))
+        slow = Slow()
+        c, o, e, _ = run(hooks.stop, {"session_id": "turns"}, slow)
+        out.append(("Stop reads what the session wrote in parallel (%d at once)" % slow.most,
+                    slow.most >= 2 and len(slow.paths) == 5 and "read back clean" in (o or "")))
+        quiet = Fake()
+        c, o, e, called = run(hooks.stop, {"session_id": "turns"}, quiet)
+        out.append(("a turn that wrote nothing since a clean check reads nothing, says nothing",
+                    c == 0 and not o and not quiet.paths and not called))
+        run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
+                                                {"name": "Svc.op9",
+                                                 "script": src.replace("Svc.op", "Svc.op9")}},
+                                     session="turns"))
+        again = Fake()
+        run(hooks.stop, {"session_id": "turns"}, again)
+        out.append(("a turn that wrote something re-checks everything the session wrote",
+                    len(again.paths) == 6))
+
+        saved_cap = hooks.MAX_TRACKED
+        hooks.MAX_TRACKED = 1
+        try:
+            run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance":
+                                                    {"name": "Svc.op", "script": src}},
+                                         session="cut-short"))
+            first = Fake()
+            c, o, e, _ = run(hooks.stop, {"session_id": "cut-short"}, first)
+            second = Fake()
+            run(hooks.stop, {"session_id": "cut-short"}, second)
+        finally:
+            hooks.MAX_TRACKED = saved_cap
+        out.append(("a check cut short says so, and is not taken as done at the next turn",
+                    "1 more not checked" in (o or "") and len(second.paths) == 1))
+
+        # A quiet turn's Stop imports none of the network, linting or command-
+        # line modules: they were most of its 0.26 s.
+        import subprocess
+        vq = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vq.py")
+        heavy = ["http.client", "ssl", "urllib.request", "vantiq_harness.cli",
+                 "vantiq_harness.lint"]
+        probe = ("import io, json, runpy, sys\n"
+                 "sys.argv = [%r, 'hook', 'stop']\n"
+                 "sys.stdin = io.TextIOWrapper(io.BytesIO(b'{\"session_id\": \"probe\"}'))\n"
+                 "code = None\n"
+                 "try:\n"
+                 "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                 "except SystemExit as exc:\n"
+                 "    code = exc.code\n"
+                 "print(json.dumps([code, sorted(m for m in sys.modules if m in %r)]))\n"
+                 % (vq, heavy + ["vantiq_harness.hooks"]))
+        child_env = dict((k, v) for k, v in os.environ.items() if k != "VQ_HOOKS")
+        child_env.update({"TEMP": root, "TMP": root, "TMPDIR": root})
+        p = subprocess.run([sys.executable, "-c", probe], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, env=child_env)
+        loaded = _json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else None
+        out.append(("a quiet turn's Stop loads no network, lint or command-line module (%s)"
+                    % (loaded[1] if loaded else p.stderr.strip()[-120:]),
+                    os.path.exists(vq) and loaded == [0, ["vantiq_harness.hooks"]]))
 
         out.append(("every call the hooks made was a GET (read-only)",
                     methods and set(methods) == {"GET"}))

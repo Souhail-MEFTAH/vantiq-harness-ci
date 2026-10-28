@@ -100,13 +100,19 @@ where it looked. `--no-hooks` sets a project up without the hooks.
 | When | What happens |
 |---|---|
 | after every VIA `upsert`, `insert`, `update` or `delete` of VAIL | The source Claude sent is linted, the resource is read back, and so is its **service** - a procedure can read clean while its service has stopped compiling. A compile error goes straight back to Claude. A lint finding goes back as context Claude can weigh, not as an error, because a linter can be wrong and the compiler cannot. |
-| when the session is about to end | The session's writes, and their services, are read back again - up to twenty reads within the time the hook is allowed, with any it could not reach reported as not checked. The session is not allowed to end while any of them fails to compile - at most twice, so an error Claude cannot fix never traps a session. |
+| at the end of a turn in which Claude wrote something | The session's writes, and their services, are read back again, in parallel - up to sixty reads within the time the hook is allowed, with any it could not reach reported as not checked. The session is not allowed to end while any of them fails to compile - at most twice, so an error Claude cannot fix never traps a session. A turn that wrote nothing since that check passed reads nothing. |
 
 The hooks are **read-only**: they issue GETs and nothing else, and the
 self-test fails if that ever changes. They read back through the same VIA
 connection Claude wrote through, which matters when a folder has two. If a hook
 cannot check - no connection, a rejected token, a timeout - it says so once and
 never blocks.
+
+**What they cost**, measured against test.vantiq.com: about 1.1 s after each VIA
+write, which is mostly opening a connection to read the resource and its service;
+0.13 s at the end of a turn with nothing to check; and 1.2 s to 2 s at the end
+of a turn that wrote something, for a session that has written one to twenty
+procedures.
 
 They go in `settings.local.json` rather than `settings.json` because the command
 names this machine's Python by absolute path; that file is per developer, and

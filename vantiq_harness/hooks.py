@@ -15,9 +15,12 @@ hooks make the check happen whether Claude remembers or not.
                   back as context Claude can weigh, not as errors, because a
                   linter can be wrong and the compiler cannot.
 
-  stop            Before the session ends, re-check everything written in it,
-                  and refuse to finish while any of it does not compile - twice
-                  at most, so a problem Claude cannot fix never traps a session.
+  stop            At the end of a turn, re-check everything written in the
+                  session, and refuse to finish while any of it does not
+                  compile - twice at most, so a problem Claude cannot fix never
+                  traps a session. Claude Code runs Stop at the end of EVERY
+                  turn, so it re-reads only when something was written since
+                  the last check that let the session end, and then in parallel.
 
 READ-ONLY BY CONSTRUCTION. Nothing here writes to, deletes from or executes
 anything in the namespace: it issues GETs, and tells Claude what it found. A
@@ -44,7 +47,9 @@ import urllib.parse
 from .client import (Client, VantiqError, describe_connection,
                     find_connection, find_connection_named, is_not_found,
                     vantiq_connection_names)
-from .lint import SIG, check_text
+
+# The linter is imported where a script is linted. Stop runs at the end of
+# every turn, and most turns have nothing for it to do.
 
 # VIA exposes generic tools rather than one per resource. Of 461 local
 # sessions, every VAIL write went through one of these four, with the resource
@@ -58,7 +63,8 @@ SKIP_LINT = ("no-package", "name-mismatch", "no-signature")
 
 READ_TIMEOUT = 10          # seconds per GET; the hook itself is allowed 30
 MAX_STOP_BLOCKS = 2        # then report and let the session end
-MAX_TRACKED = 20           # resources re-checked at Stop
+MAX_TRACKED = 60           # reads at Stop: each resource written, and each service
+STOP_WORKERS = 6           # reads at once at Stop, each on its own kept connection
 STOP_BUDGET = 80           # seconds; the Stop hook itself is allowed 120
 STALE_DAYS = 7
 
@@ -132,6 +138,7 @@ _RULE = re.compile(r"^[ \t]*RULE\s+([\w.]+)", re.M | re.I)
 
 def _declared(kind, script):
     """The name a script declares: `Svc.op` or `op` for a procedure, a rule's name."""
+    from .lint import SIG
     m = (SIG if kind == "procedures" else _RULE if kind == "rules" else None)
     m = m.search(script or "") if m else None
     return m.group(1) if m else None
@@ -214,6 +221,41 @@ def read_errors(client, kind, fqn):
         raise VantiqError("GET %s answered %s" % (path, status or "nothing"))
     errs = body.get("vailErrors")
     return errs if errs else []
+
+
+def in_parallel(jobs, workers):
+    """Run the callables, at most `workers` at once: [(ok, result or exception)], in order.
+
+    Threads, because each job waits on the network; the client gives each
+    thread its own kept connection. An exception is handed back, not raised,
+    so the caller decides what a failure means.
+    """
+    def one(job):
+        try:
+            return True, job()
+        except Exception as exc:  # returned to the caller, which re-raises what it must
+            return False, exc
+
+    if workers <= 1 or len(jobs) <= 1:
+        return [one(j) for j in jobs]
+    import threading
+    out, todo, lock = [None] * len(jobs), list(enumerate(jobs)), threading.Lock()
+
+    def work():
+        while True:
+            with lock:
+                if not todo:
+                    return
+                i, job = todo.pop(0)
+            out[i] = one(job)
+
+    threads = [threading.Thread(target=work, daemon=True)
+               for _ in range(min(workers, len(jobs)))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return out
 
 
 def describe_errors(errs, limit=5):
@@ -384,6 +426,7 @@ def post_tool_use(payload, make_client=None, env=None):
     # write that cannot be read back.
     lint_notes = []
     if script and tool != "delete":
+        from .lint import check_text
         for f in check_text(script):
             if f.rule in SKIP_LINT:
                 continue
@@ -417,18 +460,26 @@ def post_tool_use(payload, make_client=None, env=None):
         client = (make_client or client_for)(server, project)
         via = describe_connection(client.connection).split("\n")[0] \
             if getattr(client, "connection", None) else client.server
-        if tool != "delete":
-            errs = read_errors(client, kind, fqn)
-            if errs is None:
+        # The resource and its service are read at the same time. One after the
+        # other, each on a new connection, they were 1.5 s of the 1.8 s this
+        # hook added to every write.
+        reads = ([("written", kind, fqn)] if tool != "delete" else []) + \
+                ([("its service", "services", service)]
+                 if service and kind == "procedures" else [])
+        found = in_parallel([lambda r=r: read_errors(client, r[1], r[2]) for r in reads],
+                            len(reads))
+        for (role, _k, _name), (ok, errs) in zip(reads, found):
+            if not ok:
+                raise errs      # a VantiqError is handled below; anything else is a bug
+            if role == "its service":
+                if errs:
+                    problems.append(("its service %s" % service, errs))
+            elif errs is None:
                 unverified.append("%s %s was not found on read-back, so it could not be "
                                   "checked; if it was written under another name, check "
                                   "that one yourself" % (kind[:-1], fqn))
             elif errs:
                 problems.append(("%s %s" % (kind[:-1], fqn), errs))
-        if service and kind == "procedures":
-            serrs = read_errors(client, "services", service)
-            if serrs:
-                problems.append(("its service %s" % service, serrs))
     except VantiqError as exc:
         reason = str(exc)
         if counter(session, "infra-warned"):
@@ -471,21 +522,50 @@ def post_tool_use(payload, make_client=None, env=None):
     return 0, None, None
 
 
+def last_write(session_id):
+    """The newest write record's file name, or "". Names sort by when they were made."""
+    names = [fn for fn in os.listdir(state_dir(session_id))
+             if fn.startswith("w-") and fn.endswith(".json")]
+    return max(names) if names else ""
+
+
+def _mark(session_id, value=None):
+    """Read, or with `value` set, the point a check that let the session end reached."""
+    path = os.path.join(state_dir(session_id), "checked-through")
+    if value is not None:
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write(value)
+        return value
+    try:
+        with io.open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
 def stop(payload, make_client=None, env=None):
     """Returns (exit_code, stdout, stderr)."""
     env = os.environ if env is None else env
     if disabled(env):
         return 0, None, None
     session = payload.get("session_id")
-    entries = written(session)
-    sweep_stale()
     # Writes to a namespace a read-back cannot reach were never recorded. The
     # summary must not call the session's writes clean without saying so.
     elsewhere = counter(session, "elsewhere")
+    reached = "%s|%d" % (last_write(session), elsewhere)
+    if _mark(session) == reached:
+        # Nothing written since a check that let the session end, so the answer
+        # cannot have changed. Stop runs at the end of every turn, and
+        # re-reading everything each time cost 16 s a turn once a session had
+        # written twenty procedures.
+        return 0, None, None
+    entries = written(session)
+    sweep_stale()
     unreached = (" %d write(s) named another namespace and could not be checked."
                  % elsewhere) if elsewhere else ""
     if not entries:
         if elsewhere:
+            _mark(session, reached)
             return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
                                   "wrote through VIA could be read back." + unreached}), None
         return 0, None, None
@@ -502,37 +582,50 @@ def stop(payload, make_client=None, env=None):
         if e.get("service"):
             s["services"].add(e["service"])
 
-    started, checked, problems, skipped = time.time(), 0, [], 0
+    deadline, checked, problems = time.time() + STOP_BUDGET, 0, []
+    late = object()
+
+    def read(client, kind, fqn):
+        return late if time.time() > deadline else read_errors(client, kind, fqn)
+
     try:
+        todo = []
         for server, work in by_server.items():
             client = (make_client or client_for)(server, project)
-            todo = [("resource",) + k for k in work["resources"]] + \
-                   [("service", "services", svc) for svc in sorted(work["services"])]
-            for _label, kind, fqn in todo:
-                if checked >= MAX_TRACKED or time.time() - started > STOP_BUDGET:
-                    skipped += 1
-                    continue
-                errs = read_errors(client, kind, fqn)
-                if errs is None and kind == "services":
-                    # A name taken for a service that is not one - a deleted
-                    # procedure's package, say. Nothing was read, so nothing is
-                    # reported clean on its account.
-                    continue
-                checked += 1
-                if errs:
-                    problems.append(("%s %s" % (kind[:-1], fqn), errs))
+            todo += [(client,) + k for k in work["resources"]]
+            todo += [(client, "services", svc) for svc in sorted(work["services"])]
+        skipped = max(0, len(todo) - MAX_TRACKED)
+        todo = todo[:MAX_TRACKED]
+        # In parallel: one after the other, on a new connection each, twenty
+        # procedures took 16 s.
+        found = in_parallel([lambda t=t: read(*t) for t in todo], STOP_WORKERS)
+        for (_client, kind, fqn), (ok, errs) in zip(todo, found):
+            if not ok:
+                raise errs      # a VantiqError is handled below; anything else is a bug
+            if errs is late:
+                skipped += 1
+                continue
+            if errs is None and kind == "services":
+                # A name taken for a service that is not one - a deleted
+                # procedure's package, say. Nothing was read, so nothing is
+                # reported clean on its account.
+                continue
+            checked += 1
+            if errs:
+                problems.append(("%s %s" % (kind[:-1], fqn), errs))
     except VantiqError as exc:
         return 0, json.dumps({"systemMessage":
                               "vantiq-harness could not check this session's VIA writes "
                               "before it ended: %s" % exc}), None
 
-    tail = (" (%d more not checked in the time allowed)" % skipped) if skipped else ""
+    tail = (" (%d more not checked this time)" % skipped) if skipped else ""
     # `checked` counts READS: each resource written, and each service it
     # belongs to. Reporting it as a number of writes said "2 VIA write(s)" for
     # a session that wrote one procedure, which a live run against
     # test.vantiq.com showed.
     if problems:
         if counter(session, "stop-blocks") >= MAX_STOP_BLOCKS:
+            _mark(session, reached)
             return 0, json.dumps({"systemMessage":
                                   "vantiq-harness: %d of the resources this session wrote "
                                   "through VIA, or their services, still do not compile%s. "
@@ -551,10 +644,15 @@ def stop(payload, make_client=None, env=None):
     if not checked and not skipped:
         # Everything written was deleted again, and none of it was in a
         # service: nothing is left to read, which is not the same as clean.
+        _mark(session, reached)
         if elsewhere:
             return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
                                   "wrote through VIA could be read back." + unreached}), None
         return 0, None, None
+    if not skipped:
+        # Only a COMPLETE check lets a later turn skip; one cut short is
+        # repeated at the end of the next turn, and says what it left out.
+        _mark(session, reached)
     whose = ("the VIA writes this session made in its token's namespace"
              if elsewhere else "this session's VIA writes")
     return 0, json.dumps({"systemMessage":

@@ -58,6 +58,17 @@ distribution.
   DM-03 was listed as an untriaged learning although the harness had recorded
   its disproof.
 
+- **The hooks cost less time.** Measured against test.vantiq.com:
+  - Stop at the end of a turn with nothing new since its last passing check:
+    16.4 s for a session that had written twenty procedures, now 0.16 s. It
+    reads only when something was written since that check.
+  - Stop at the end of a turn that wrote something: 16.4 s for twenty
+    procedures, now 2 s. It reads in parallel, and up to sixty reads, not
+    twenty.
+  - after each VIA write: 1.8 s, now 1.1 s. The resource and its service are
+    read at the same time.
+  - a quiet turn: 0.26 s, now 0.13 s. The hooks skip the command line, and
+    import no network module until they have something to read.
 - The client keeps its connections open. A new HTTPS connection was most of
   every request: 840 ms a GET against test.vantiq.com, 280 ms over a kept one.
   A read on a connection the server has closed is sent again; a write never
