@@ -1,10 +1,12 @@
 # Copyright 2026 Vantiq, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""The VIA connection, the REST traps the client refuses, and the client's
-kept connections.
+"""The VIA connection, the REST traps the client refuses, the client's reads,
+and its kept connections.
 """
 import io
+import json as _json
 import os
+import re as _re
 
 
 def client_cases():
@@ -201,6 +203,237 @@ def connection_cases():
         return out
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+class _Served(object):
+    """A Vantiq server as tables in memory, behind a real Client.
+
+    It honours the parts of the query language the client sends - equality,
+    null, `$regex`, `$or`, `$gt` on `_id`, `sort` by `_id`, `limit`, `props`
+    - and records every request, so a test sees what reached the server.
+    """
+
+    def __init__(self, tables=None, docs=None, replies=None, drop_writes=False):
+        from ..client import Client
+
+        served = self
+        self.tables, self.docs, self.replies = tables or {}, docs or {}, replies or {}
+        self.drop_writes, self.seen = drop_writes, []
+
+        class Wired(Client):
+            def raw(self, method, path, body=None, query=None, api=True):
+                served.seen.append((method, path, dict(query or {}), api))
+                return served.answer(method, path, body, query or {}, api)
+
+        self.client = Wired(server="https://vantiq.example", token="t")
+
+    @staticmethod
+    def match(row, where):
+        for k, v in (where or {}).items():
+            if k == "$or":
+                if not any(_Served.match(row, w) for w in v):
+                    return False
+                continue
+            val = row.get(k)
+            if isinstance(v, dict):
+                if "$regex" in v and not (isinstance(val, str) and _re.search(v["$regex"], val)):
+                    return False
+                if "$gt" in v and not (val is not None and val > v["$gt"]):
+                    return False
+            elif v is None:
+                if val is not None:
+                    return False
+            elif val != v:
+                return False
+        return True
+
+    def answer(self, method, path, body, query, api):
+        import urllib.parse as _up
+        if not api:
+            name = path.split("/", 1)[1] if "/" in path else path
+            return (200, self.docs[name]) if name in self.docs else (404, "")
+        resource, _sep, name = path.partition("/")
+        name = _up.unquote(name)
+        rows = self.tables.get(resource, [])
+        if method == "GET" and not name:
+            where = _json.loads(query["where"]) if "where" in query else None
+            hit = [r for r in rows if self.match(r, where)]
+            if "sort" in query:
+                hit.sort(key=lambda r: r.get("_id", ""))
+            if "limit" in query:
+                hit = hit[:int(query["limit"])]
+            if "props" in query:
+                keep = _json.loads(query["props"])
+                hit = [dict((k, r[k]) for k in keep if k in r) for r in hit]
+            return 200, hit
+        if method == "GET":
+            for r in rows:
+                full = ("%s.%s" % (r["serviceName"], r["name"])) if r.get("serviceName") \
+                    else r.get("name")
+                if full == name:
+                    return 200, dict(r)
+            return 400, [{"code": "io.vantiq.resource.not.found", "message": name}]
+        if method == "POST" and name:
+            return self.replies.get(name, (200, {"ok": True}))
+        if method == "POST":
+            if not self.drop_writes:
+                self.tables.setdefault(resource, []).append(dict(body, _id="w%06d" % len(rows)))
+            return 200, body
+        return 405, [{"code": "unexpected", "message": method}]
+
+
+def read_cases():
+    """The client's reads: whole resources in pages, the package filter, and
+    each read that encodes a recorded trap.
+
+    These were exercised only against live namespaces. They are what `health`,
+    `check`, push's compile gate and the namespace guard stand on.
+    """
+    from ..client import VantiqError, looks_like_error, procedure_fqn
+    out = []
+
+    # A package bigger than the old caps, a procedure in no service, a sibling
+    # package whose name starts the same way, and platform-made procedures.
+    procs = [{"_id": "p%06d" % i, "name": "p%d" % i, "serviceName": "com.big.Svc",
+              "ars_createdBy": "dev", "ars_namespace": "mine", "script": "return %d" % i}
+             for i in range(2500)]
+    procs[-1]["vailErrors"] = [{"message": "the 2,500th procedure does not compile"}]
+    procs.append({"_id": "q000001", "name": "com.big.lonely", "serviceName": None,
+                  "ars_createdBy": "dev", "ars_namespace": "mine", "script": "return 0",
+                  "vailErrors": [{"message": "a procedure in no service does not compile"}]})
+    procs.append({"_id": "q000002", "name": "x", "serviceName": "com.bigcorp.Svc",
+                  "ars_createdBy": "dev", "ars_namespace": "mine",
+                  "vailErrors": [{"message": "a sibling package, not this one"}]})
+    procs.append({"_id": "q000003", "name": "gen", "serviceName": "com.big.Svc",
+                  "ars_createdBy": "system", "ars_namespace": "mine"})
+    procs.append({"_id": "q000004", "name": "inherited", "serviceName": "com.big.Svc",
+                  "ars_createdBy": "dev", "ars_namespace": "parent"})
+    tables = {"procedures": procs,
+              "services": [{"_id": "s1", "name": "com.big.Svc",
+                            "vailErrors": [{"message": "the service does not compile"}]}],
+              "types": [{"_id": "t%04d" % i, "name": "com.big.T%d" % i,
+                         "ars_namespace": "mine"} for i in range(1200)]
+              + [{"_id": "u0001", "name": "system.Thing", "ars_namespace": "system"}]}
+    srv = _Served(tables)
+    c = srv.client
+
+    errs = c.vail_errors("com.big")
+    pages = [q for m, p, q, _a in srv.seen if m == "GET" and p == "procedures"]
+    out.append(("every procedure in the package is read, past the old 2,000 cap (%d pages)"
+                % len(pages), "procedure/Svc.p2499" in errs and len(pages) == 3))
+    out.append(("a procedure in no service is read too",
+                "procedure/lonely" in errs))
+    out.append(("a sibling package whose name starts the same way is not",
+                not any("bigcorp" in k or k.endswith("/x") for k in errs)))
+    out.append(("and the service level is read as well",
+                "services/com.big.Svc" in errs))
+    out.append(("the package filter is sent to the server, not applied after the fact",
+                all("$or" in q.get("where", "") for q in pages)))
+
+    srv.seen[:] = []
+    sources = c.procedures("com.big")
+    out.append(("procedures() returns the package by full name, including no-service ones",
+                "com.big.lonely" in sources and "com.big.Svc.p2499" in sources
+                and sources["com.big.Svc.p0"] == "return 0"))
+    out.append(("it leaves out what the platform made and what is inherited (NR-48)",
+                "com.big.Svc.gen" not in sources and "com.big.Svc.inherited" not in sources))
+    out.append(("the bodies come in the listing, not one GET per procedure (%d requests)"
+                % len(srv.seen),
+                len(srv.seen) == 3 and not any("/" in p for _m, p, _q, _a in srv.seen)))
+    # Each layer on its own: the filter the server applies, and the check after.
+    from ..client import belongs, in_package
+    flt = in_package("com.big")
+    out.append(("the server-side filter takes the package and its no-service procedures, "
+                "not a sibling",
+                _Served.match({"serviceName": "com.big.Svc"}, flt)
+                and _Served.match({"serviceName": None, "name": "com.big.lonely"}, flt)
+                and not _Served.match({"serviceName": "com.bigcorp.Svc"}, flt)
+                and not _Served.match({"serviceName": None, "name": "com.bigcorp.x"}, flt)))
+    out.append(("and so does the check after it",
+                belongs("com.big.Svc", "com.big") and belongs("com.big", "com.big")
+                and not belongs("com.bigcorp.Svc", "com.big") and not belongs("", "com.big")))
+    out.append(("procedure_fqn reads both shapes",
+                procedure_fqn({"name": "op", "serviceName": "a.S"}) == "a.S.op"
+                and procedure_fqn({"name": "a.op", "serviceName": None}) == "a.op"))
+
+    nope = _Served({"procedures": [{"name": "p%d" % i} for i in range(1000)]}).client
+    try:
+        nope.select_all("procedures")
+        said = ""
+    except VantiqError as exc:
+        said = str(exc)
+    out.append(("a full page with no `_id` is refused, not taken as everything",
+                "without `_id`" in said))
+
+    srv.seen[:] = []
+    out.append(("the namespace is read off the server's own types, past one page (%s)"
+                % c.namespace(), c.namespace() == "mine"
+                and len([1 for m, p, _q, _a in srv.seen if p == "types"]) == 2))
+    try:
+        c.assert_namespace("elsewhere")
+        refused = False
+    except VantiqError as exc:
+        refused = "`mine`" in str(exc) and "`elsewhere`" in str(exc)
+    out.append(("assert_namespace refuses a namespace the token is not in", refused))
+    empty = _Served({"types": [{"_id": "1", "name": "system.X", "ars_namespace": "system"}]})
+    try:
+        empty.client.namespace()
+        guessed = True
+    except VantiqError:
+        guessed = False
+    out.append(("with no types of its own, the namespace is refused, not guessed",
+                not guessed))
+
+    # An error can arrive inside a 200, shaped like a result set.
+    shaped = [{"code": "io.vantiq.x", "message": "no"}]
+    out.append(("an error list inside a 200 is recognised as an error",
+                looks_like_error(shaped) and not looks_like_error([{"name": "a", "x": 1}])))
+    lying = _Served({"procedures": shaped})
+    try:
+        lying.client.call("GET", "procedures")
+        caught = False
+    except VantiqError as exc:
+        caught = "200 carrying an error" in str(exc)
+    out.append(("call() raises on it rather than returning it as rows", caught))
+    broken = _Served()
+    broken.answer = lambda *a: (500, [{"code": "boom", "message": "m"}])
+    try:
+        broken.client.select("procedures")
+        raised = False
+    except VantiqError as exc:
+        raised = "500" in str(exc)
+    out.append(("a failed select raises; an empty list always means nothing matched", raised))
+
+    ex = _Served(replies={"com.big.Svc.fail": (400, [{"code": "c", "message": "m"}])})
+    try:
+        ex.client.execute("com.big.Svc.fail")
+        msg = ""
+    except VantiqError as exc:
+        msg = str(exc)
+    out.append(("execute raises on a refusal, naming the procedure",
+                "com.big.Svc.fail -> 400" in msg
+                and ex.client.execute("com.big.Svc.ok") == {"ok": True}))
+
+    d = _Served(docs={"guide.md": "# served"})
+    body = d.client.document("guide.md")
+    out.append(("document() reads the served bytes at /docs/, not the metadata record",
+                body == "# served" and d.seen[-1][1:] == ("docs/guide.md", {}, False)))
+
+    w = _Served({"procedures": []})
+    row = w.client.upsert("procedures", {"name": "op", "serviceName": "com.a.S", "script": "x"})
+    sent = [q for m, p, q, _a in w.seen if m == "GET"][-1]
+    out.append(("upsert proves the write by reading it back, keyed by service and name",
+                row.get("name") == "op"
+                and _json.loads(sent["where"]) == {"name": "op", "serviceName": "com.a.S"}))
+    lost = _Served({"procedures": []}, drop_writes=True)
+    try:
+        lost.client.upsert("procedures", {"name": "op", "script": "x"})
+        missing = ""
+    except VantiqError as exc:
+        missing = str(exc)
+    out.append(("a write that answered 200 and is not there is an error",
+                "is not there" in missing))
+    return out
 
 
 def transport_cases():

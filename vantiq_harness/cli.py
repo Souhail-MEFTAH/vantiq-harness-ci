@@ -25,8 +25,8 @@ import os
 import sys
 
 from . import MIN_PYTHON, __version__
-from .client import (Client, VantiqError, build_line, describe_connection,
-                     find_connection, namespace_line)
+from .client import (Client, VantiqError, belongs, build_line, describe_connection,
+                     find_connection, in_package, namespace_line, procedure_fqn)
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 # The directory holding the package: a checkout, or a project's vendored
@@ -40,8 +40,7 @@ def discover_package(client):
     Everything under io.vantiq.* is platform infrastructure and is excluded, or
     a namespace with one app looks like it has two.
     """
-    names = [s.get("name", "") for s in client.select("services", limit=500,
-                                                      props=["name"])]
+    names = [s.get("name", "") for s in client.select_all("services", props=["name"])]
     pkgs = {}
     for n in names:
         if not n or n.startswith("io.vantiq."):
@@ -180,15 +179,15 @@ def cmd_ops(project, package=None, *models):
 
 def _guess_read_models(client, package):
     """Procedures that look like a screen would poll them."""
-    rows = client.select("procedures", limit=2000,
-                         props=["name", "serviceName", "ars_createdBy"])
+    rows = client.select_all("procedures", where=in_package(package),
+                             props=["name", "serviceName", "ars_createdBy"])
     out = []
     for r in rows:
-        svc = r.get("serviceName") or ""
-        if not svc.startswith(package) or r.get("ars_createdBy") == "system":
+        fqn = procedure_fqn(r)
+        if not belongs(fqn.rsplit(".", 1)[0], package) or r.get("ars_createdBy") == "system":
             continue
-        if r["name"].startswith("get"):
-            out.append(svc.split(".")[-1] + "." + r["name"])
+        if fqn.rsplit(".", 1)[-1].startswith("get"):
+            out.append(fqn[len(package) + 1:])      # Svc.getX, or getX in no service
     return sorted(out)[:8]
 
 

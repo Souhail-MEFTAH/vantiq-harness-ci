@@ -40,7 +40,9 @@ def ops_cases():
         def select(self, resource, **kw):
             return self.rows
 
-    events = [{"name": "tick", "topic": "/demo/eda/simTick"},
+        select_all = select
+
+    events =[{"name": "tick", "topic": "/demo/eda/simTick"},
               {"name": "orphan", "topic": "/demo/eda/nobody"}]
     stored = _Rules([{"name": "onTick",
                       "source": 'RULE onTick\nWHEN EVENT OCCURS ON '
@@ -75,6 +77,8 @@ def ops_cases():
 
         def select(self, resource, **kw):
             return []
+
+        select_all = select
 
     server = _Server()
     with contextlib.redirect_stdout(io.StringIO()) as buf:

@@ -15,7 +15,7 @@ import sys
 
 from .case_assets import asset_cases
 from .case_commands import cli_cases, copy_cases
-from .case_connections import client_cases, connection_cases, transport_cases
+from .case_connections import client_cases, connection_cases, read_cases, transport_cases
 from .case_console import ui_cases
 from .case_hooks import (hook_failure_cases, hook_fire_cases, hook_install_cases,
                          hook_latency_cases, hook_name_cases, hook_namespace_cases,
@@ -48,6 +48,7 @@ GROUPS = (
     ("copies", copy_cases),
     ("command line", cli_cases),
     ("REST traps", client_cases),
+    ("client reads", read_cases),
     ("kept connections", transport_cases),
     ("scheduled events", ops_cases),
     ("console", ui_cases),

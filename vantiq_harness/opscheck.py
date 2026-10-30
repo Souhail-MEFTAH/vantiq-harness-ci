@@ -103,7 +103,7 @@ def scheduled(client):
     The latter is a 500, because the server prefixes `system.` itself.
     """
     try:
-        rows = client.select("scheduledevents", limit=200)
+        rows = client.select_all("scheduledevents")
     except VantiqError as exc:
         return None, str(exc)[:160]
     out = []
@@ -215,8 +215,7 @@ def dead_schedules(client, events):
     confident empty list.
     """
     try:
-        rules = client.select("rules", limit=500,
-                              props=["name", "ruleText", "source"])
+        rules = client.select_all("rules", props=["name", "ruleText", "source"])
     except VantiqError as exc:
         return [], str(exc)[:160]
     # Where a rule's body is READ from is not where it is WRITTEN to. NR-38: a

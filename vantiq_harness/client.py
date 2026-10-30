@@ -21,7 +21,12 @@ Among the things this encodes, each of which cost time to learn:
     downloaded 129 procedures and 0 characters, silently.
 
   * A procedure's `name` is the SHORT name; the package lives in `serviceName`.
-    Filtering on `name.startswith(package)` found 1 procedure of 129.
+    Filtering on `name.startswith(package)` found 1 procedure of 129. But only
+    in a service: a procedure in none has an empty `serviceName` and its FULL
+    name in `name`, so filtering on `serviceName` alone misses it instead.
+
+  * One select returns at most `limit` rows and says nothing about the rest,
+    so whole resources are read in pages (select_all).
 """
 import json
 import os
@@ -40,6 +45,9 @@ from . import __version__
 # server may already have applied it.
 IDLE_REUSE = 15             # seconds
 POOL_SIZE = 8               # open connections kept per client, one per thread
+
+# Rows per request when reading a whole resource. The server allows 10,000.
+PAGE = 1000
 
 
 class VantiqError(RuntimeError):
@@ -476,6 +484,39 @@ def _dropped(conn):
         return True
 
 
+def belongs(name, package):
+    """True when `name` is `package` or something inside it - not a sibling
+    whose name merely starts the same way (`com.acme` is not `com.acmecorp`)."""
+    return bool(name) and (name == package or name.startswith(package + "."))
+
+
+def procedure_fqn(row):
+    """A procedure row's full name.
+
+    In a service, `name` is the short name and the service is in
+    `serviceName`. In no service, `serviceName` is empty and `name` is the full
+    name, package included - a procedure written through VIA with a `package`
+    line and no service came back `serviceName: null`, `name:
+    com.vantiq.harness.scratch.hookTrialOk`. A filter on `serviceName` alone
+    never sees those.
+    """
+    svc = row.get("serviceName")
+    return "%s.%s" % (svc, row.get("name")) if svc else (row.get("name") or "")
+
+
+def in_package(package):
+    """The server-side filter for the procedures in `package`: in one of its
+    services, or in no service with the package in the name."""
+    esc = re.escape(package)
+    return {"$or": [{"serviceName": {"$regex": "^%s(\\.|$)" % esc}},
+                    {"serviceName": None, "name": {"$regex": "^%s\\." % esc}}]}
+
+
+def named_in(package):
+    """The server-side filter for resources whose `name` is in `package`."""
+    return {"name": {"$regex": "^%s(\\.|$)" % re.escape(package)}}
+
+
 def error_text(body):
     """The `code: message` pairs of a Vantiq error body, joined for display."""
     rows = body if isinstance(body, list) else [body]
@@ -663,6 +704,43 @@ class Client(object):
                                                        json.dumps(body)[:300]))
         return body if isinstance(body, list) else []
 
+    def select_all(self, resource, where=None, props=None, page=PAGE):
+        """EVERY row of `resource` matching `where`, however many there are.
+
+        One select returns at most `limit` rows and says nothing about the rest.
+        The harness read whole namespaces in one select capped at 2,000
+        procedures and 500 services, then filtered to the package: in a
+        namespace with more, the rest were never read, and the answer was still
+        "clean". This reads in pages ordered by `_id`, each starting after the
+        last. The server has no `skip` - it answers HTTP 400 - so the page
+        boundary is a key.
+        """
+        if props and "_id" not in props:
+            props = list(props) + ["_id"]       # the page boundary
+        out, last = [], None
+        while True:
+            w = dict(where or {})
+            if last is not None:
+                w["_id"] = {"$gt": last}
+            q = {"sort": json.dumps({"_id": 1}), "limit": page}
+            if w:
+                q["where"] = json.dumps(w)
+            if props:
+                q["props"] = json.dumps(props)
+            status, body = self.call("GET", resource, query=q)
+            if status != 200:
+                raise VantiqError("select %s -> %s: %s" % (resource, status,
+                                                           json.dumps(body)[:300]))
+            rows = body if isinstance(body, list) else []
+            out.extend(rows)
+            if len(rows) < page:
+                return out
+            last = rows[-1].get("_id")
+            if last is None:
+                raise VantiqError("select %s: a full page came back without `_id`, so the "
+                                  "rest cannot be read; refusing to call %d rows all of "
+                                  "them" % (resource, len(out)))
+
     def execute(self, fqn, params=None):
         """Run a procedure by fully-qualified name and return its result.
 
@@ -706,11 +784,19 @@ class Client(object):
         Nothing here re-POSTs anything. The filter is applied so that a caller
         who feeds this list into a write loop is not handed the inherited rows
         in the first place.
+
+        Every procedure in the package is read, in pages, including those in no
+        service; see select_all and procedure_fqn. The bodies come in the same
+        listing. They were fetched one GET at a time, which made `check` take
+        48 s on a 215-procedure package; listed, it takes 2 s, and all 215
+        bodies matched their single GETs, the longest 15,091 characters.
         """
-        rows = self.select("procedures", limit=2000,
-                           props=["name", "serviceName", "isPrivate",
-                                  "ars_createdBy", "ars_namespace"])
-        ours = [r for r in rows if (r.get("serviceName") or "").startswith(package)]
+        rows = self.select_all("procedures", where=in_package(package),
+                               props=["name", "serviceName", "isPrivate", "script",
+                                      "ars_createdBy", "ars_namespace"])
+        # Checked here too: a server that ignored the filter would otherwise
+        # hand back the whole namespace as the package.
+        ours = [r for r in rows if belongs(procedure_fqn(r).rsplit(".", 1)[0], package)]
         if hand_written_only:
             ours = [r for r in ours if r.get("ars_createdBy") != "system"]
         mine = self._namespace or _modal(r.get("ars_namespace") for r in ours)
@@ -719,11 +805,14 @@ class Client(object):
                     if (r.get("ars_namespace") or mine) == mine]
         out = {}
         for r in ours:
-            fqn = r["serviceName"] + "." + r["name"]
+            fqn = procedure_fqn(r)
+            # `script`, not `source`. The wrong field returns empty strings for
+            # every procedure and no error at all.
+            if "script" in r:
+                out[fqn] = r.get("script") or ""
+                continue
             status, body = self.call("GET", "procedures/" + urllib.parse.quote(fqn))
             if status == 200 and isinstance(body, dict):
-                # `script`, not `source`. The wrong field returns empty strings
-                # for every procedure and no error at all.
                 out[fqn] = body.get("script") or ""
         return out
 
@@ -757,7 +846,7 @@ class Client(object):
         namespace correctly, and assert_namespace refused a different one.
         """
         if self._namespace is None:
-            rows = self.select("types", limit=500, props=["name", "ars_namespace"])
+            rows = self.select_all("types", props=["name", "ars_namespace"])
             own = [r.get("ars_namespace") for r in rows
                    if r.get("ars_namespace") and r.get("ars_namespace") != "system"
                    and not (r.get("name") or "").startswith(("system.", "io.vantiq."))]
@@ -853,18 +942,27 @@ class Client(object):
         leaves the PROCEDURE clean and puts the error on the SERVICE, where
         nothing that only checks procedures will ever see it, while every
         procedure in that service stops compiling.
+
+        Every resource in the package is read, in pages. This read the first
+        2,000 procedures and 500 services of the whole NAMESPACE and filtered
+        afterwards, so in a larger namespace part of the package was never
+        looked at and the answer was still "no errors"; and it filtered on
+        `serviceName`, so a procedure in no service was never looked at at all.
         """
         out = {}
-        for r in self.select("procedures", limit=2000,
-                             props=["name", "serviceName", "vailErrors"]):
-            if not (r.get("serviceName") or "").startswith(package):
+        for r in self.select_all("procedures", where=in_package(package),
+                                 props=["name", "serviceName", "vailErrors"]):
+            fqn = procedure_fqn(r)
+            if not belongs(fqn.rsplit(".", 1)[0], package):
                 continue
             if r.get("vailErrors"):
-                out["procedure/%s.%s" % (r["serviceName"].split(".")[-1], r["name"])] = \
-                    r["vailErrors"]
+                svc = r.get("serviceName")
+                label = "%s.%s" % (svc.split(".")[-1], r["name"]) if svc else fqn.split(".")[-1]
+                out["procedure/" + label] = r["vailErrors"]
         for res in ("services", "collaborationtypes", "rules"):
-            for r in self.select(res, limit=500, props=["name", "vailErrors"]):
-                if not (r.get("name") or "").startswith(package):
+            for r in self.select_all(res, where=named_in(package),
+                                     props=["name", "vailErrors"]):
+                if not belongs(r.get("name"), package):
                     continue
                 if r.get("vailErrors"):
                     out["%s/%s" % (res, r["name"])] = r["vailErrors"]
@@ -883,14 +981,14 @@ class Client(object):
         out = {}
         for res in resources:
             try:
-                rows = self.select(res, limit=2000,
-                                   props=["name", "serviceName", "ars_version"])
+                rows = self.select_all(
+                    res, where=in_package(package) if res == "procedures" else named_in(package),
+                    props=["name", "serviceName", "ars_version"])
             except VantiqError:
                 continue
             for r in rows:
-                full = r.get("serviceName")
-                name = (full + "." + r["name"]) if full else r.get("name", "")
-                if name.startswith(package):
+                name = procedure_fqn(r)
+                if belongs(name, package):
                     out["%s/%s" % (res, name)] = r.get("ars_version")
         return out
 
