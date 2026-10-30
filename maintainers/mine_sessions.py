@@ -195,6 +195,11 @@ def mine(root, since=None, width=1400):
             body = text_of(rec.get("message") or {})
             if not body:
                 continue
+            # Scrubbed WHOLE, before any excerpt is cut. Every excerpt below is
+            # a slice, a slice can end inside a credential, and the piece left
+            # has no credential's shape: scrubbed only at write time, it went
+            # into the report as it was.
+            body = scrub(body)
             if kind == "user" and not sidechain and not rec.get("isSidechain"):
                 if pending is not None:
                     pushbacks.append(pending)
@@ -222,7 +227,10 @@ def mine(root, since=None, width=1400):
 
 
 def quote(text):
-    """Scrub `text` and format it as a Markdown block quote."""
+    """Scrub `text` and format it as a Markdown block quote.
+
+    The excerpts arrive scrubbed already (see mine); this is the second pass.
+    """
     return scrub(text).replace("\n", "\n> ")
 
 

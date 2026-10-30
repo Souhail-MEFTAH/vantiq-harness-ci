@@ -7,6 +7,7 @@ learnings from, and `notes_index.py` generates NOTES.md. Neither ships in a
 vendored copy, so neither is in the self-test; both are tested here.
 """
 import io
+import json
 import os
 import re
 import sys
@@ -43,6 +44,63 @@ def test_scrub_leaves_a_base64_data_uri_alone():
 
 def test_scrub_redacts_a_named_secret():
     assert "hunter22" not in mine_sessions.scrub('"password": "hunter22"')
+
+
+def _history(root, records, where=("proj", "session.jsonl")):
+    path = root.joinpath(*where)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+
+def _turn(kind, text, **extra):
+    rec = {"type": kind, "timestamp": "2026-10-27T00:00:00Z",
+           "message": {"role": kind, "content": text}}
+    rec.update(extra)
+    return rec
+
+
+def test_the_report_never_carries_a_credential_or_a_piece_of_one(tmp_path):
+    """The whole path, from transcripts to the file a contributor forwards.
+
+    Each excerpt is cut to a width, and each cut can fall inside a secret.
+    Scrubbed after the cut, the piece left no longer has a credential's shape
+    and went into the report as it was.
+    """
+    jwt = "eyJhbGciOiJIUzI1NiJ9" + "." + "eyJzdWIiOiJhYmMxMjMifQ" + "." + "c2lnbmF0dXJlLXZhbHVl"
+    secrets = [URL_SAFE, STANDARD, jwt]
+    history = tmp_path / "projects"
+    # A correction whose excerpt, the first 1,400 characters, ends 20 characters
+    # into a token, and the answer before it.
+    said = "no, that is wrong. "
+    pad = "x" * (1400 - 20 - len(said) - 1)
+    _history(history, [
+        _turn("assistant", "The procedure compiled. key " + URL_SAFE),
+        _turn("user", said + pad + " " + STANDARD + " more"),
+        _turn("assistant", "You are right; it silently fails when " + jwt + " expires."),
+        # A tool result is not a person speaking, and carries a token too.
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "content": "no, wrong " + URL_SAFE}]}},
+    ])
+    # A marker excerpt is a window from 700 characters before the match: here
+    # it starts 14 characters into the token.
+    _history(history, [_turn("assistant", "key " + URL_SAFE + " " + "z" * 669
+                             + " vailErrors " + "z" * 900)],
+             where=("proj", "two.jsonl"))
+    # A subagent's `user` records are prompts from its parent, not corrections.
+    _history(history, [_turn("user", "no, that is wrong " + jwt)],
+             where=("proj", "session", "subagents", "agent.jsonl"))
+
+    out = tmp_path / "candidates.md"
+    assert mine_sessions.main(["--root", str(history), "--out", str(out)]) == 0
+    report = out.read_text(encoding="utf-8")
+
+    assert "## User corrections" in report and "### C001" in report
+    assert "### C002" not in report, "a subagent prompt or a tool result was read as a person"
+    assert "### M0001" in report
+    for secret in secrets:
+        for i in range(0, len(secret) - 12):
+            assert secret[i:i + 12] not in report, \
+                "12 characters of a credential reached the report (offset %d)" % i
 
 
 def test_every_learning_id_is_unique_and_citable():

@@ -156,6 +156,12 @@ distribution.
 
 ### Security
 
+- `maintainers/mine_sessions.py` cut each excerpt to a width before scrubbing
+  it, so a credential straddling a cut lost its shape and part of it reached
+  the report in plain text - while the tool said the report was redacted.
+  Excerpts are now scrubbed whole, before any cut. The tool's report path, from
+  transcripts to the file a contributor forwards, is tested end to end.
+
 - `SECURITY.md` states what the harness does with the credential it uses. The
   self-test checks that the hooks only issue GETs, never block a session on
   their own failure, and never print the token - and now also that they never
