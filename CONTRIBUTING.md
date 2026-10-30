@@ -72,9 +72,11 @@ Before you open the pull request, check two things:
 2. **Write the docstring as the incident**: what failed, the error text, why it
    was hard to find. A guard whose reason is not written down gets deleted the
    first time it is inconvenient.
-3. **Add self-test cases both ways**: one where the rule must fire, and the
-   near-miss where it must stay quiet. The suite fails if any *other* rule fires
-   on your cases, too.
+3. **Add self-test cases both ways**, in `vantiq_harness/selftest/case_rules.py`:
+   one where the rule must fire, and the near-miss where it must stay quiet. The
+   suite fails if any *other* rule fires on your cases, too. The self-test has
+   one module per area; a new group goes in `GROUPS` in its `__init__.py`, and
+   pytest and CI pick it up from there.
 4. **Sweep it against code you did not write** before you commit it. An entry is
    one developer's afternoon; the sweep is everyone else's. Several learnings
    have been disproved at this step. When one is, record the disproof in
