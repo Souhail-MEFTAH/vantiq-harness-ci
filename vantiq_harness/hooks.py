@@ -57,6 +57,10 @@ from .client import (Client, VantiqError, describe_connection,
 WRITE_TOOLS = ("upsert", "insert", "update", "delete")
 VAIL_KINDS = ("procedures", "rules", "services")
 
+# VIA tools that change resources without naming them, so nothing can be read
+# back. They are watched only to say so: silence after them read as "checked".
+UNNAMED_TOOLS = ("restoreFromSnapshot",)
+
 # The same rules check_namespace() skips for deployed source: there is no file
 # path for a name to disagree with, and the package can live in serviceName.
 SKIP_LINT = ("no-package", "name-mismatch", "no-signature")
@@ -405,15 +409,35 @@ def post_tool_use(payload, make_client=None, env=None):
     if disabled(env):
         return 0, None, None
     server, tool = parse_tool(payload.get("tool_name"))
+    session = payload.get("session_id")
+    if tool in UNNAMED_TOOLS:
+        counter(session, "unnamed", bump=True)
+        return 0, _context(
+            "vantiq-harness did not check this %s: it changes resources without naming "
+            "them, so nothing could be read back. Before building on it, run `python "
+            "tools/vharness/vq.py health .` for the package's compile state at procedure "
+            "and service level." % tool), None
     if tool not in WRITE_TOOLS:
         return 0, None, None
     tool_input = payload.get("tool_input") or {}
-    t = target(tool, tool_input if isinstance(tool_input, dict) else {},
-               payload.get("tool_response"))
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    t = target(tool, tool_input, payload.get("tool_response"))
     if not t:
-        return 0, None, None
+        kind = kind_of(tool_input.get("resource"))
+        if kind not in VAIL_KINDS:
+            return 0, None, None
+        # A VAIL write this hook cannot tie to a resource. It returned nothing
+        # here, and that silence is how a whole class of writes - the script
+        # alone, named by the server - went unchecked in a real session while
+        # looking checked.
+        counter(session, "unidentified", bump=True)
+        why = ("it was addressed by a query, not a name" if tool_input.get("qual")
+               or tool_input.get("where") else "the hook could not tell which one it changed")
+        return 0, _context(
+            "vantiq-harness did not check this %s of %s: %s, so nothing was read back. "
+            "Read what it changed back yourself - VIA's selectOne, looking at `vailErrors` "
+            "on the resource and its service - before building on it." % (tool, kind, why)), None
     kind, fqn, service, script = t
-    session = payload.get("session_id")
     project = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
 
     # A VIA tool takes a `namespace` argument; REST reads only the namespace the
@@ -433,7 +457,7 @@ def post_tool_use(payload, make_client=None, env=None):
             note = " [note %s]" % f.note if f.note else ""
             lint_notes.append("line %d, %s%s: %s" % (f.line, f.rule, note, f.message))
 
-    named = tool_input.get("namespace") if isinstance(tool_input, dict) else None
+    named = tool_input.get("namespace")
     if isinstance(named, str) and named.strip():
         reachable = token_namespace(session, server, project, make_client=make_client)
         if reachable != named.strip():
@@ -549,10 +573,13 @@ def stop(payload, make_client=None, env=None):
     if disabled(env):
         return 0, None, None
     session = payload.get("session_id")
-    # Writes to a namespace a read-back cannot reach were never recorded. The
+    # Writes that could not be read back were never recorded: to another
+    # namespace, not tied to a resource, or by a tool that names nothing. The
     # summary must not call the session's writes clean without saying so.
     elsewhere = counter(session, "elsewhere")
-    reached = "%s|%d" % (last_write(session), elsewhere)
+    unidentified = counter(session, "unidentified")
+    unnamed = counter(session, "unnamed")
+    reached = "%s|%d|%d|%d" % (last_write(session), elsewhere, unidentified, unnamed)
     if _mark(session) == reached:
         # Nothing written since a check that let the session end, so the answer
         # cannot have changed. Stop runs at the end of every turn, and
@@ -561,26 +588,41 @@ def stop(payload, make_client=None, env=None):
         return 0, None, None
     entries = written(session)
     sweep_stale()
-    unreached = (" %d write(s) named another namespace and could not be checked."
-                 % elsewhere) if elsewhere else ""
+    notes = []
+    if elsewhere:
+        notes.append("%d write(s) named another namespace and could not be checked."
+                     % elsewhere)
+    if unidentified:
+        notes.append("%d VAIL write(s) could not be tied to a resource and were not checked."
+                     % unidentified)
+    if unnamed:
+        notes.append("%d restore(s) from a snapshot changed resources that could not be "
+                     "listed, and were not read back." % unnamed)
+    unreached = (" " + " ".join(notes)) if notes else ""
     if not entries:
-        if elsewhere:
+        if notes:
             _mark(session, reached)
             return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
                                   "wrote through VIA could be read back." + unreached}), None
         return 0, None, None
     project = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
 
-    by_server = {}
+    # What is still there: a write, unless a later delete removed it.
+    live = {}
     for e in entries:
-        s = by_server.setdefault(e.get("server"), {"resources": {}, "services": set()})
-        key = (e.get("kind"), e.get("fqn"))
-        if e.get("deleted"):
-            s["resources"].pop(key, None)
-        else:
-            s["resources"][key] = True
-        if e.get("service"):
-            s["services"].add(e["service"])
+        live[(e.get("server"), e.get("kind"), e.get("fqn"))] = not e.get("deleted")
+    # Newest first, each resource followed by its service. When the cap cuts
+    # the check short, what it leaves out is the oldest. It read oldest first,
+    # so the writes it left out were the newest - the likeliest to be broken -
+    # and, the order being fixed, the same ones at every turn.
+    order, seen = [], set()
+    for e in reversed(entries):
+        key = (e.get("server"), e.get("kind"), e.get("fqn"))
+        svc = (e.get("server"), "services", e.get("service"))
+        for k, wanted in ((key, live.get(key)), (svc, bool(e.get("service")))):
+            if wanted and k not in seen:
+                seen.add(k)
+                order.append(k)
 
     deadline, checked, problems = time.time() + STOP_BUDGET, 0, []
     late = object()
@@ -589,11 +631,11 @@ def stop(payload, make_client=None, env=None):
         return late if time.time() > deadline else read_errors(client, kind, fqn)
 
     try:
-        todo = []
-        for server, work in by_server.items():
-            client = (make_client or client_for)(server, project)
-            todo += [(client,) + k for k in work["resources"]]
-            todo += [(client, "services", svc) for svc in sorted(work["services"])]
+        clients = {}
+        for server, _kind, _fqn in order:
+            if server not in clients:
+                clients[server] = (make_client or client_for)(server, project)
+        todo = [(clients[server], kind, fqn) for server, kind, fqn in order]
         skipped = max(0, len(todo) - MAX_TRACKED)
         todo = todo[:MAX_TRACKED]
         # In parallel: one after the other, on a new connection each, twenty
@@ -645,7 +687,7 @@ def stop(payload, make_client=None, env=None):
         # Everything written was deleted again, and none of it was in a
         # service: nothing is left to read, which is not the same as clean.
         _mark(session, reached)
-        if elsewhere:
+        if notes:
             return 0, json.dumps({"systemMessage": "vantiq-harness: nothing this session "
                                   "wrote through VIA could be read back." + unreached}), None
         return 0, None, None
@@ -653,8 +695,8 @@ def stop(payload, make_client=None, env=None):
         # Only a COMPLETE check lets a later turn skip; one cut short is
         # repeated at the end of the next turn, and says what it left out.
         _mark(session, reached)
-    whose = ("the VIA writes this session made in its token's namespace"
-             if elsewhere else "this session's VIA writes")
+    whose = ("the VIA writes this session could read back"
+             if notes else "this session's VIA writes")
     return 0, json.dumps({"systemMessage":
                           "vantiq-harness: %s and their services read back clean "
                           "(%d read%s)%s.%s"
@@ -676,7 +718,7 @@ def matcher(names=None):
     The hook re-checks the server itself, so a loose match costs a no-op.
     """
     alts = sorted(set(_js_escape(n) for n in (names or []) if n)) + [".*[Vv]antiq.*"]
-    return "^mcp__(?:%s)__(?:%s)$" % ("|".join(alts), "|".join(WRITE_TOOLS))
+    return "^mcp__(?:%s)__(?:%s)$" % ("|".join(alts), "|".join(WRITE_TOOLS + UNNAMED_TOOLS))
 
 
 def _is_ours(hook):

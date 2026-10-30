@@ -103,6 +103,37 @@ def hook_fire_cases():
                                              "instance": {"name": "Svc.op", "script": src}}),
                               e={"CLAUDE_PROJECT_DIR": root, "VQ_HOOKS": "off"})
         out.append(("VQ_HOOKS=off disables it completely", c == 0 and not o and not called))
+
+        # A write the hook cannot check says so. It returned nothing, and that
+        # silence is how script-only writes went unchecked while looking checked.
+        def said(o):
+            return ((_json.loads(o) if o else {}).get("hookSpecificOutput") or {}) \
+                .get("additionalContext", "")
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("update", {"resource": "procedures", "qual": {"name": "op"},
+                                             "updates": {"script": src}},
+                                  session="unchecked"))
+        out.append(("an update addressed by a query is reported to Claude as not checked",
+                    c == 0 and "did not check this update of procedures" in said(o)
+                    and "addressed by a query" in said(o) and not called))
+        c, o, e, called = run(hooks.post_tool_use,
+                              pay("restoreFromSnapshot", {"name": "before-demo"},
+                                  session="unchecked"))
+        out.append(("a restore from a snapshot is reported as not read back, with what to run",
+                    c == 0 and "did not check this restoreFromSnapshot" in said(o)
+                    and "vq.py health" in said(o) and not called))
+        c, o, e, called = run(hooks.stop, {"session_id": "unchecked"})
+        msg = (_json.loads(o) if o else {}).get("systemMessage", "")
+        out.append(("and Stop counts both, instead of calling the session clean",
+                    "1 VAIL write(s) could not be tied" in msg
+                    and "1 restore(s) from a snapshot" in msg and "read back clean" not in msg))
+        c, o, e, called = run(hooks.stop, {"session_id": "unchecked"})
+        quiet = not o
+        run(hooks.post_tool_use, pay("restoreFromSnapshot", {}, session="unchecked"))
+        c, o, e, called = run(hooks.stop, {"session_id": "unchecked"})
+        out.append(("said once, and again only when there is another",
+                    quiet and "2 restore(s)" in (_json.loads(o) if o else {})
+                    .get("systemMessage", "")))
         out.append(("and none of it read anything", not b.methods))
         return out
     finally:
@@ -341,6 +372,43 @@ def hook_failure_cases():
         out.append(("an unreachable server is reported once, and never blocks",
                     c1 == 0 and c2 == 0 and o1 and "could not" in o1
                     and "systemMessage" in o1 and not o2))
+
+        # The entry point Claude Code runs. A bug in a handler is exit 1, which
+        # Claude Code shows and does not treat as blocking, never a wedged
+        # session; and input that is not a hook payload is ignored.
+        import contextlib
+
+        def entry(argv, stdin):
+            sys_in, sys_err = sys.stdin, sys.stderr
+            sys.stdin = io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8")), encoding="utf-8")
+            sys.stderr = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    try:
+                        code = hooks.main(argv)
+                    except Exception as exc:  # what the test is about: it must not escape
+                        code = "raised %r" % exc
+                sys.stderr.flush()
+                return code, printed.getvalue(), sys.stderr.buffer.getvalue().decode("utf-8")
+            finally:
+                sys.stdin, sys.stderr = sys_in, sys_err
+
+        real_stop = hooks.stop
+
+        def broken(payload, **kw):
+            raise KeyError("a bug")
+        hooks.stop = broken
+        try:
+            code, printed, err = entry(["hook", "stop"], '{"session_id": "crash"}')
+        finally:
+            hooks.stop = real_stop
+        out.append(("a hook that crashes exits 1 with one line, never a traceback or a block",
+                    code == 1 and "hook failed and did not check anything" in err
+                    and "Traceback" not in err and not printed))
+        code, printed, err = entry(["hook", "stop"], "this is not json")
+        out.append(("input that is not a hook payload is ignored", code == 0 and not printed))
+        code, printed, err = entry(["hook", "nonsense"], "{}")
+        out.append(("an unknown mode is exit 1, with the usage", code == 1 and "usage" in err))
         out.append(b.read_only())
         return out
     finally:
@@ -482,10 +550,28 @@ def hook_latency_cases():
         out.append(("a check cut short says so, and is not taken as done at the next turn",
                     "1 more not checked" in (o or "") and len(second.paths) == 1))
 
+        # Cut short, it leaves out the OLDEST writes. Oldest first, it left out
+        # the newest - the likeliest to be broken - at every turn.
+        hooks.MAX_TRACKED = 2
+        try:
+            for n in (1, 2, 3):
+                run(hooks.post_tool_use, pay("upsert", {"resource": "procedures", "instance": {
+                    "name": "Svc%d.op" % n, "script": src.replace("Svc.op", "Svc%d.op" % n)}},
+                    session="newest"))
+            newest = Fake()
+            run(hooks.stop, {"session_id": "newest"}, newest)
+        finally:
+            hooks.MAX_TRACKED = saved_cap
+        out.append(("cut short, Stop reads the newest write and its service first (%s)"
+                    % ", ".join(sorted(newest.paths)),
+                    sorted(newest.paths) == ["procedures/com.acme.Svc3.op",
+                                             "services/com.acme.Svc3"]))
+
         # A quiet turn's Stop imports none of the network, linting or command-
         # line modules: they were most of its 0.26 s.
         import subprocess
-        vq = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "vq.py")
+        here = os.path.abspath(__file__)
+        vq = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(here))), "vq.py")
         heavy = ["http.client", "ssl", "urllib.request", "vantiq_harness.cli",
                  "vantiq_harness.lint"]
         probe = ("import io, json, runpy, sys\n"
@@ -577,7 +663,8 @@ def hook_install_cases():
         m = _re.compile(ours_groups[0]["matcher"] if ours_groups else "^$")
         out.append(("the matcher takes VIA writes on every Vantiq connection, and nothing else",
                     all(m.search(n) for n in ("mcp__vantiq__upsert", "mcp__vantiqVia__delete",
-                                              "mcp__prod__update"))
+                                              "mcp__prod__update",
+                                              "mcp__vantiq__restoreFromSnapshot"))
                     and not any(m.search(n) for n in ("mcp__vantiq__select",
                                                       "mcp__github__update",
                                                       "mcp__vantiq__upsert_x"))))

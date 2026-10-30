@@ -79,6 +79,23 @@ distribution.
 
 ### Fixed
 
+- `health`, `check`, push's compile gate and the namespace guard read at most
+  the first 2,000 procedures, 500 services and rules, and 500 types of the whole
+  namespace, then filtered to the package. In a larger namespace, part of the
+  package was never read and the answer was still "clean". They now read every
+  row, in pages, filtered to the package on the server.
+- The same reads filtered procedures on `serviceName`, so a procedure in no
+  service - which carries its full name in `name` - was never read, and a
+  broken one was invisible. And `com.acme` matched `com.acmecorp`.
+- `check` fetched each procedure's body with its own request: 48 s for a
+  215-procedure package, now 4 s.
+- A VAIL write the PostToolUse hook could not tie to a resource - an update
+  addressed by a query - was skipped in silence, as the script-only writes had
+  been. Claude is now told it was not checked, and so it is after a
+  `restoreFromSnapshot`, which the hooks now watch; Stop's summary counts both.
+- Stop, cut short by its cap, left out the newest writes - the likeliest to be
+  broken - and the same ones at every turn. It reads newest first.
+
 - `push` counted a rejected token (401, 403) as proof that a service assembled.
 - `push` counted a missing procedure as proof that a service assembled: Vantiq
   answers not-found with HTTP 400, and only 404 was treated as not-found.

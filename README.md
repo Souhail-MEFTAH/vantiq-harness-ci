@@ -224,11 +224,13 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - It checks that what Claude writes **compiles** and, through `push`, that a
   service assembles. It does not check the runtime behaviour of your agents.
 - The hooks never execute anything, because running a procedure can have side
-  effects and a hook must not. They also skip a VIA update addressed by a query
-  rather than a name, since they cannot tell which resource it changed.
-- The hooks watch VIA's `upsert`, `insert`, `update` and `delete`. VAIL that
-  reaches a namespace another way - `restoreFromSnapshot`, say - is not read
-  back as it lands; `check` and `health` still see it.
+  effects and a hook must not.
+- Some writes cannot be read back, and the hooks say so rather than staying
+  silent: a VIA update addressed by a query rather than a name, which could have
+  changed anything; a `restoreFromSnapshot`, which changes resources without
+  naming them; and a write to another namespace (below). Claude is told each
+  was not checked, and the session's summary counts them. `check` and `health`
+  still see what they changed.
 - The hooks read back over REST, which reaches only the namespace the token
   belongs to. A VIA write that names a different namespace is reported to
   Claude as unchecked rather than read back in the wrong one, where a resource
