@@ -37,6 +37,12 @@ distribution.
 - `maintainers/claims_audit.py`: every learning with its evidence status, the
   versions it names, whether it reports a platform defect, what enforces it and
   who else saw it, ordered for an engineering review.
+- Tools that check the harness against a real namespace, so the evidence in
+  this release can be reproduced: `live_check.py` (read-only, or `--write` to a
+  scratch package it deletes), `bench_hooks.py` (what the hooks cost), and
+  `hook_trial.py` (a real Claude Code session). `mutate.py` undoes each fix on
+  a copy and requires a test to fail; every push checks its entries are
+  current. `live` and `mutations` workflows run them by hand.
 
 ### Changed
 

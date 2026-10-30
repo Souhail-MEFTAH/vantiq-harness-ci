@@ -1,0 +1,21 @@
+name: mutations
+
+# Run by hand: undo each fix in maintainers/mutate.py on a copy, and require
+# the tests to fail on every one. Ten minutes or so; too slow for every push.
+# Every push does check that each entry still names code that is there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest
+      - run: python maintainers/mutate.py

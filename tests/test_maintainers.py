@@ -16,7 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "maintainers"))
 
 import claims_audit  # noqa: E402
+import live_check  # noqa: E402
 import mine_sessions  # noqa: E402
+import mutate  # noqa: E402
 import notes_index  # noqa: E402
 
 # Built at run time so this file never contains a token-shaped literal, which
@@ -101,6 +103,34 @@ def test_the_report_never_carries_a_credential_or_a_piece_of_one(tmp_path):
         for i in range(0, len(secret) - 12):
             assert secret[i:i + 12] not in report, \
                 "12 characters of a credential reached the report (offset %d)" % i
+
+
+def test_every_mutation_still_names_code_that_is_there():
+    """maintainers/mutate.py reproduces the claim that each fix has a test that
+    fails without it. An entry whose code has since changed would quietly stop
+    checking anything; this catches it the day it happens."""
+    stale = mutate.check_patterns()
+    assert not stale, "stale entries in maintainers/mutate.py: %s" % stale
+
+
+def test_the_live_lock_is_taken_and_released(tmp_path):
+    path = str(tmp_path / "lock")
+    with live_check.lock(path):
+        assert os.path.isdir(path)
+        # A synced folder marks a new directory read-only, and removal honours
+        # it: the first live run left the lock held.
+        os.chmod(path, 0o555)
+    assert not os.path.exists(path)
+
+
+def test_the_hook_trial_refuses_to_run_without_write(tmp_path):
+    import hook_trial
+    try:
+        hook_trial.main(["--project", str(tmp_path)])
+        said = ""
+    except SystemExit as exc:
+        said = str(exc)
+    assert "--write" in said
 
 
 def test_every_learning_id_is_unique_and_citable():

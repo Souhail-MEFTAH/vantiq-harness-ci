@@ -1,0 +1,54 @@
+name: live
+
+# Run by hand, against a namespace set aside for it. Reads only unless `write`
+# is ticked, and then writes a scratch package, exercises push and ops, and
+# deletes it. Needs the repository secret VANTIQ_TOKEN, an access token for
+# that namespace, and the variable VANTIQ_HOST, e.g. dev.vantiq.com.
+on:
+  workflow_dispatch:
+    inputs:
+      write:
+        description: "Also write, exercise and delete a scratch package"
+        type: boolean
+        default: false
+      expect_namespace:
+        description: "Refuse to write anywhere but this namespace"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    env:
+      VANTIQ_TOKEN: ${{ secrets.VANTIQ_TOKEN }}
+      VANTIQ_HOST: ${{ vars.VANTIQ_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: A project connected to the namespace
+        # The token stays in the environment: the harness expands ${VAR} in
+        # .mcp.json as Claude Code does, so the file never holds it.
+        run: |
+          mkdir -p "$RUNNER_TEMP/project"
+          cat > "$RUNNER_TEMP/project/.mcp.json" <<'EOF'
+          {"mcpServers": {"vantiq": {"type": "http",
+            "url": "https://${VANTIQ_HOST}/mcp/io.vantiq.via.mcpServer",
+            "headers": {"Authorization": "Bearer ${VANTIQ_TOKEN}"}}}}
+          EOF
+      - name: Read-only checks
+        if: ${{ !inputs.write }}
+        run: python maintainers/live_check.py --project "$RUNNER_TEMP/project"
+      - name: Read and write checks
+        if: ${{ inputs.write }}
+        run: |
+          python maintainers/live_check.py --project "$RUNNER_TEMP/project" --write \
+            ${{ inputs.expect_namespace && format('--expect-namespace {0}', inputs.expect_namespace) || '' }}

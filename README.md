@@ -108,9 +108,10 @@ connection Claude wrote through, which matters when a folder has two. If a hook
 cannot check - no connection, a rejected token, a timeout - it says so once and
 never blocks.
 
-**What they cost**, measured against test.vantiq.com: about 1.1 s after each VIA
-write, which is mostly opening a connection to read the resource and its service;
-0.13 s at the end of a turn with nothing to check; and 1.2 s to 2 s at the end
+**What they cost**, measured against test.vantiq.com on two days
+(`maintainers/bench_hooks.py`): 1.1 s to 1.3 s after each VIA write, which is
+mostly opening a connection to read the resource and its service; 0.13 s to
+0.17 s at the end of a turn with nothing to check; and 1.2 s to 2.3 s at the end
 of a turn that wrote something, for a session that has written one to twenty
 procedures.
 
@@ -287,6 +288,13 @@ alone, which the server names from its header - so a procedure that did not
 compile went unreported. Fixed, and re-run: Claude wrote a procedure that did
 not compile in exactly that form, and the hook told it so, with the line and
 column, before its next step. The hooks' saved state held no credential.
+
+On 2026-10-30, the checks above were re-run with the tools in `maintainers/`,
+which anyone can run against their own namespace (see `CONTRIBUTING.md`):
+`live_check.py` read-only and with `--write` - which also showed `health`
+reading a broken procedure in no service, invisible to it before - and
+`hook_trial.py` in a real session. All passed. `mutate.py` undoes each fix this
+release made, on a copy; every one makes a test fail.
 
 The 1.45 entries (`AR-`) are one pre-release build on one host, and several are
 defects expected to change.

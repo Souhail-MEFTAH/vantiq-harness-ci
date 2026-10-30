@@ -1,0 +1,276 @@
+# Copyright 2026 Vantiq, Inc.
+# SPDX-License-Identifier: Apache-2.0
+"""Undo each fix on a copy of the checkout, and prove the tests notice.
+
+    python maintainers/mutate.py               every mutation, after a control
+    python maintainers/mutate.py names reads   only those groups
+    python maintainers/mutate.py --check       each pattern is in the code, once
+    python maintainers/mutate.py --list        the groups
+
+A test that passes whether or not the fix is there proves nothing. Each entry
+below is one fix this release made, written as the code it replaced: the copy
+gets the old code back, and the self-test - or, for the maintainer tools,
+pytest - must fail, on an assertion and not on a crash. A control run with no
+mutation must pass first, or nothing after it means anything.
+
+Commit messages that say "each change, reverted on a copy, fails the
+self-test" are claims this reproduces. tests/test_maintainers.py runs --check,
+so an entry whose code has since changed is caught the same day.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+C, H, CLI, OPS = ("vantiq_harness/client.py", "vantiq_harness/hooks.py",
+                  "vantiq_harness/cli.py", "vantiq_harness/opscheck.py")
+MINE = "maintainers/mine_sessions.py"
+
+# group -> [(what the mutation undoes, file, the fixed code, the code it replaced)]
+CATALOGUE = {
+    "ops": [
+        ("ops drops the reason a call failed", OPS,
+         'return {"error": str(exc)}\n    times, size', 'return {"error": ""}\n    times, size'),
+        ("ops projects the day regardless", OPS, '    if cost["failed"]:\n', "    if False:\n"),
+        ("ops says median of 3", OPS, 'median of 5" % WARMUPS', 'median of 3" % WARMUPS'),
+        ("ops always exits 0", CLI, 'return 1 if cost["failed"] else 0', "return 0"),
+        ("ops warms up once", OPS, "WARMUPS = 3", "WARMUPS = 1"),
+    ],
+    "names": [
+        ("the VIA record is parsed whole", H,
+         "return json.JSONDecoder().raw_decode(text.lstrip())[0]", "return json.loads(text)"),
+        ("a script-only write is not named from its header", H,
+         "        name = declared\n", "        pass\n"),
+        ("the record's serviceName: null is ignored", H,
+         '    if "serviceName" in rec:\n', "    if False:\n"),
+        ("a header without a service is ignored", H,
+         '    if declared and "." not in declared:\n', "    if False:\n"),
+        ("a service that is not found counts as read", H,
+         '            if errs is None and kind == "services":\n', "            if False:\n"),
+        ("nothing left to read is called clean", H,
+         "    if not checked and not skipped:\n", "    if False:\n"),
+        ("the header names an update too", H,
+         'tool in ("upsert", "insert"):', 'tool in ("upsert", "insert", "update"):'),
+    ],
+    "latency": [
+        ("connections are not kept", C,
+         "        if resp.will_close:\n            conn.close()\n            return\n",
+         "        conn.close()\n        return\n"),
+        ("a read on a dead connection is not sent again", C,
+         'if reused and method == "GET" and attempt == 1:', "if False:"),
+        ("a write is sent again too", C,
+         'if reused and method == "GET" and attempt == 1:', "if reused and attempt == 1:"),
+        ("a connection closed while idle is not noticed", C,
+         "if old or _dropped(conn):", "if old:"),
+        ("the proxy is ignored", C, "if self._through_proxy(url):", "if False:"),
+        ("redirects are not followed", C,
+         'if status in (301, 302, 303, 307, 308) and method == "GET":', "if False:"),
+        ("the client imports the network up front", C,
+         "import time\nimport urllib.parse\n",
+         "import time\nimport urllib.parse\nimport urllib.request  # noqa: F401\n"),
+        ("PostToolUse reads one at a time", H,
+         "                            len(reads))", "                            1)"),
+        ("Stop reads one at a time", H, "STOP_WORKERS = 6", "STOP_WORKERS = 1"),
+        ("Stop re-reads at the end of every turn", H,
+         "    if _mark(session) == reached:", "    if False:"),
+        ("Stop skips after a block too", H,
+         '        counter(session, "stop-blocks", bump=True)\n',
+         '        counter(session, "stop-blocks", bump=True)\n        _mark(session, reached)\n'),
+        ("Stop repeats its give-up every turn", H,
+         "            _mark(session, reached)\n            return 0, json.dumps({\"systemMessage\":\n"
+         "                                  \"vantiq-harness: %d of the resources",
+         "            return 0, json.dumps({\"systemMessage\":\n"
+         "                                  \"vantiq-harness: %d of the resources"),
+        ("a check cut short is taken as done", H,
+         "    if not skipped:\n        # Only a COMPLETE", "    if True:\n        # Only a COMPLETE"),
+        ("the linter is imported up front", H,
+         "# The linter is imported where a script is linted.",
+         "from .lint import check_text  # noqa: F401,E402\n"
+         "# The linter is imported where a script is linted."),
+        ("the hooks go through the command line", "vq.py",
+         'if sys.argv[1:2] == ["hook"]:', "if False:"),
+    ],
+    "reads": [
+        ("vail_errors reads one capped select", C,
+         '        for r in self.select_all("procedures", where=in_package(package),\n'
+         '                                 props=["name", "serviceName", "vailErrors"]):',
+         '        for r in self.select("procedures", limit=2000,\n'
+         '                             props=["name", "serviceName", "vailErrors"]):'),
+        ("select_all stops after one page", C,
+         "            if len(rows) < page:\n                return out",
+         "            if True:\n                return out"),
+        ("a full page without _id is taken as everything", C,
+         "            if last is None:\n                raise VantiqError(",
+         "            if last is None:\n                return out\n                raise VantiqError("),
+        ("the package filter drops procedures in no service", C,
+         '                    {"serviceName": None, "name": {"$regex": "^%s\\\\." % esc}}]}',
+         "                    ]}"),
+        ("the package filter loses its boundary", C,
+         '{"$regex": "^%s(\\\\.|$)" % esc}},', '{"$regex": "^%s" % esc}},'),
+        ("belongs loses its boundary", C,
+         'return bool(name) and (name == package or name.startswith(package + "."))',
+         "return bool(name) and name.startswith(package)"),
+        ("procedure_fqn ignores procedures in no service", C,
+         'return "%s.%s" % (svc, row.get("name")) if svc else (row.get("name") or "")',
+         'return "%s.%s" % (svc, row.get("name"))'),
+        ("procedures() GETs each body", C, '            if "script" in r:\n',
+         "            if False:\n"),
+        ("namespace() reads one page of types", C,
+         'rows = self.select_all("types", props=["name", "ars_namespace"])',
+         'rows = self.select("types", limit=1000, props=["name", "ars_namespace"])'),
+    ],
+    "unchecked": [
+        ("an unidentifiable VAIL write is silent", H,
+         '        counter(session, "unidentified", bump=True)\n', "        return 0, None, None\n"),
+        ("restoreFromSnapshot is ignored", H, "    if tool in UNNAMED_TOOLS:\n",
+         "    if False:\n"),
+        ("restoreFromSnapshot is not in the matcher", H,
+         '"|".join(WRITE_TOOLS + UNNAMED_TOOLS)', '"|".join(WRITE_TOOLS)'),
+        ("Stop does not count unidentified writes", H,
+         "    if unidentified:\n        notes.append(", "    if False:\n        notes.append("),
+        ("Stop's mark ignores those counts", H,
+         "% (last_write(session), elsewhere, unidentified, unnamed)",
+         "% (last_write(session), elsewhere, 0, 0)"),
+        ("Stop reads the oldest first", H, "    for e in reversed(entries):\n",
+         "    for e in entries:\n"),
+        ("a crashing hook escapes", H, "        return 1\n    if out:\n",
+         "        raise\n    if out:\n"),
+    ],
+    "commands": [
+        ("check calls nothing linted clean", CLI, "    if not linted:\n", "    if False:\n"),
+        ("check --json prints the banner too", CLI,
+         "    c = _client(project, quiet=as_json)\n    package = package or discover_package(c)\n"
+         "    if not package:\n        raise SystemExit(\"could not find an application package in "
+         "this namespace\")\n    tree",
+         "    c = _client(project, quiet=False)\n    package = package or discover_package(c)\n"
+         "    if not package:\n        raise SystemExit(\"could not find an application package in "
+         "this namespace\")\n    tree"),
+        ("unknown flags are ignored", CLI, "        if extra:\n", "        if False:\n"),
+        ("init --no-hooks is ignored", CLI, "    if not no_hooks:\n", "    if True:\n"),
+        ("init stacks a second CLAUDE.md section", CLI,
+         "    if MARK_BEGIN in existing and MARK_END in existing:", "    if False:"),
+        ("health --json leaves out the errors", CLI,
+         "command=\"health\", package=package, clean=not errs,\n                   errors=errs))",
+         "command=\"health\", package=package, clean=not errs,\n                   errors={}))"),
+    ],
+    "maintainers": [
+        ("transcript excerpts are scrubbed after the cut", MINE,
+         "            body = scrub(body)\n", ""),
+    ],
+}
+
+# Mutations whose tests are in pytest rather than the self-test.
+PYTEST = {"maintainers"}
+
+
+def check_patterns(root=ROOT):
+    """[(group, label, count)] for every entry whose fixed code is not there once."""
+    out = []
+    for group, entries in CATALOGUE.items():
+        for label, rel, old, _new in entries:
+            path = os.path.join(root, *rel.split("/"))
+            text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+            if text.count(old) != 1:
+                out.append((group, label, text.count(old)))
+    return out
+
+
+def _copy():
+    base = tempfile.mkdtemp(prefix="vh-mut-")
+    root = os.path.join(base, "repo")
+    shutil.copytree(ROOT, root, ignore=shutil.ignore_patterns(
+        ".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".venv", "venv"))
+    return base, root
+
+
+def _remove(path):
+    """Remove a copy. A checkout in a synced folder is read-only-attributed, the
+    copy inherits it, and a quiet rmtree left 129 copies behind on the first
+    full run."""
+    sys.path.insert(0, ROOT)
+    from vantiq_harness.cli import _force_remove
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_force_remove)
+    else:
+        shutil.rmtree(path, onerror=_force_remove)
+
+
+def _verdict(root, use_pytest):
+    """(failed cleanly, failures) for the tests of one copy."""
+    if use_pytest:
+        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "tests"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True, cwd=root, timeout=900)
+        lines = [ln for ln in p.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))]
+        return p.returncode, lines
+    p = subprocess.run([sys.executable, os.path.join(root, "vq.py"), "selftest"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       universal_newlines=True, cwd=root, timeout=900)
+    return p.returncode, [ln.strip() for ln in p.stdout.splitlines()
+                          if ln.startswith("  FAIL")]
+
+
+def run(groups):
+    bad = 0
+    base, root = _copy()
+    try:
+        code, fails = _verdict(root, False)
+        print("%-52s %s" % ("control: no mutation", "passes" if code == 0 and not fails
+                            else "FAILS: %s" % fails[:3]))
+        if code != 0 or fails:
+            return 1
+    finally:
+        _remove(base)
+    for group in groups:
+        for label, rel, old, new in CATALOGUE[group]:
+            base, root = _copy()
+            try:
+                path = os.path.join(root, *rel.split("/"))
+                text = open(path, encoding="utf-8").read()
+                if text.count(old) != 1:
+                    print("%-52s PATTERN FOUND %d TIMES" % (label, text.count(old)))
+                    bad += 1
+                    continue
+                open(path, "w", encoding="utf-8").write(text.replace(old, new))
+                code, fails = _verdict(root, group in PYTEST)
+                crashed = [f for f in fails if "group itself raised" in f]
+                ok = code != 0 and fails and not crashed
+                print("%-52s %s" % (label[:52], "caught" if ok else
+                                    "NOT CAUGHT" if code == 0 else "only by a crash"))
+                for f in fails[:2]:
+                    print("      " + f[:118])
+                bad += not ok
+            finally:
+                _remove(base)
+    print("\nall caught" if not bad else "\n%d not caught" % bad)
+    return 1 if bad else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("groups", nargs="*", help="groups to run; all if none")
+    ap.add_argument("--check", action="store_true", help="only check the patterns")
+    ap.add_argument("--list", action="store_true", help="list the groups")
+    args = ap.parse_args(argv)
+    if args.list:
+        for g, entries in CATALOGUE.items():
+            print("%-12s %d mutation(s)" % (g, len(entries)))
+        return 0
+    if args.check:
+        stale = check_patterns()
+        for group, label, n in stale:
+            print("%s: %s - the fixed code is there %d times, not once" % (group, label, n))
+        print("%d of %d patterns in place" % (sum(len(e) for e in CATALOGUE.values())
+                                              - len(stale), sum(len(e) for e in CATALOGUE.values())))
+        return 1 if stale else 0
+    unknown = [g for g in args.groups if g not in CATALOGUE]
+    if unknown:
+        raise SystemExit("no such group: %s (see --list)" % ", ".join(unknown))
+    return run(args.groups or list(CATALOGUE))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
