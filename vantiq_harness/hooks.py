@@ -34,6 +34,9 @@ Installed by `vq.py init` into the project's .claude/settings.local.json, as
 `<python> tools/vharness/vq.py hook post-tool-use|stop`.
 Disable without editing anything: set VQ_HOOKS=off.
 """
+from __future__ import annotations
+
+import functools
 import io
 import json
 import os
@@ -43,10 +46,18 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .client import (Client, VantiqError, describe_connection,
                     find_connection, find_connection_named, is_not_found,
                     vantiq_connection_names)
+
+# A hook's answer: its exit status, what goes to stdout, what to stderr.
+Result = Tuple[int, Optional[str], Optional[str]]
+# What a VAIL write changed: kind, full name, its service, the source sent.
+Target = Tuple[str, str, Optional[str], Optional[str]]
+# How a hook gets a client: from the server's name and the project.
+MakeClient = Callable[[Optional[str], str], Any]
 
 # The linter is imported where a script is linted. Stop runs at the end of
 # every turn, and most turns have nothing for it to do.
@@ -77,24 +88,24 @@ STATE_ROOT = None          # tests point this somewhere disposable
 
 # --------------------------------------------------------------- reading ---
 
-def disabled(env):
+def disabled(env: Mapping[str, str]) -> bool:
     """True when VQ_HOOKS turns the hooks off: off, 0, false or no."""
     return str(env.get("VQ_HOOKS", "")).strip().lower() in ("off", "0", "false", "no")
 
 
-def parse_tool(tool_name):
+def parse_tool(tool_name: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
     """(server, tool) from mcp__<server>__<tool>, or (None, None)."""
     m = re.match(r"^mcp__(.+?)__(.+)$", tool_name or "")
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
-def kind_of(resource):
+def kind_of(resource: Any) -> str:
     """VIA accepts `system.procedures` and `procedures` alike; REST wants the latter."""
     r = (resource or "").strip() if isinstance(resource, str) else ""
     return r[len("system."):] if r.startswith("system.") else r
 
 
-def _json(text):
+def _json(text: Any) -> Any:
     """The JSON value text STARTS with, ignoring anything after it.
 
     VIA follows the record of an upsert with text of its own - "REMINDER:
@@ -110,7 +121,7 @@ def _json(text):
         return None
 
 
-def _record(response):
+def _record(response: Any) -> Optional[Dict[str, Any]]:
     """The stored record VIA returned, when there is one to read a name from.
 
     The shape reaching a hook is not pinned down anywhere, so every plausible
@@ -132,7 +143,7 @@ def _record(response):
     return cand if isinstance(cand, dict) and isinstance(cand.get("name"), str) else None
 
 
-def _package(script):
+def _package(script: Optional[str]) -> Optional[str]:
     m = re.search(r"^\s*package\s+([\w.]+)", script or "", re.M | re.I)
     return m.group(1) if m else None
 
@@ -140,15 +151,15 @@ def _package(script):
 _RULE = re.compile(r"^[ \t]*RULE\s+([\w.]+)", re.M | re.I)
 
 
-def _declared(kind, script):
+def _declared(kind: str, script: Optional[str]) -> Optional[str]:
     """The name a script declares: `Svc.op` or `op` for a procedure, a rule's name."""
     from .lint import SIG
-    m = (SIG if kind == "procedures" else _RULE if kind == "rules" else None)
-    m = m.search(script or "") if m else None
+    pat = SIG if kind == "procedures" else _RULE if kind == "rules" else None
+    m = pat.search(script or "") if pat else None
     return m.group(1) if m else None
 
 
-def target(tool, tool_input, tool_response):
+def target(tool: str, tool_input: Dict[str, Any], tool_response: Any) -> Optional[Target]:
     """(kind, fqn, service, script) for a VAIL write this hook can identify, or None.
 
     Procedure names arrive in every form VIA accepts - `Service.op`, fully
@@ -211,7 +222,7 @@ def target(tool, tool_input, tool_response):
     return kind, ("%s.%s" % (package, name)) if package else name, None, script
 
 
-def read_errors(client, kind, fqn):
+def read_errors(client: Client, kind: str, fqn: str) -> Optional[List[Any]]:
     """vailErrors on one resource: a list (empty when clean), or None if not found.
 
     GET only. Anything but a readable 200 or a not-found is a VantiqError, so
@@ -227,14 +238,15 @@ def read_errors(client, kind, fqn):
     return errs if errs else []
 
 
-def in_parallel(jobs, workers):
+def in_parallel(jobs: Sequence[Callable[[], Any]],
+                workers: int) -> List[Tuple[bool, Any]]:
     """Run the callables, at most `workers` at once: [(ok, result or exception)], in order.
 
     Threads, because each job waits on the network; the client gives each
     thread its own kept connection. An exception is handed back, not raised,
     so the caller decides what a failure means.
     """
-    def one(job):
+    def one(job: Callable[[], Any]) -> Tuple[bool, Any]:
         try:
             return True, job()
         except Exception as exc:  # returned to the caller, which re-raises what it must
@@ -243,9 +255,10 @@ def in_parallel(jobs, workers):
     if workers <= 1 or len(jobs) <= 1:
         return [one(j) for j in jobs]
     import threading
-    out, todo, lock = [None] * len(jobs), list(enumerate(jobs)), threading.Lock()
+    out: List[Any] = [None] * len(jobs)
+    todo, lock = list(enumerate(jobs)), threading.Lock()
 
-    def work():
+    def work() -> None:
         while True:
             with lock:
                 if not todo:
@@ -262,7 +275,7 @@ def in_parallel(jobs, workers):
     return out
 
 
-def describe_errors(errs, limit=5):
+def describe_errors(errs: Any, limit: int = 5) -> List[str]:
     """Up to `limit` vailErrors as readable lines, with the line and column
     when the compiler reported one.
     """
@@ -270,7 +283,7 @@ def describe_errors(errs, limit=5):
     out = []
     for e in items[:limit]:
         if isinstance(e, dict):
-            inner = e.get("error") if isinstance(e.get("error"), dict) else e
+            inner: Dict[str, Any] = e["error"] if isinstance(e.get("error"), dict) else e
             msg = inner.get("message") or json.dumps(inner)[:200]
             pos = (e.get("location") or {}).get("startPosition") or {}
             where = " (line %s, column %s)" % (pos.get("line"), pos.get("column")) \
@@ -284,10 +297,10 @@ def describe_errors(errs, limit=5):
     return out
 
 
-def client_for(server, project):
+def client_for(server: Optional[str], project: str) -> Client:
     """A short-timeout client on the connection Claude actually wrote through."""
     try:
-        conn = find_connection_named(server, project)
+        conn = find_connection_named(server or "", project)
     except VantiqError:
         conn = find_connection(project)
     c = Client(server=conn["server"], token=conn["token"], timeout=READ_TIMEOUT)
@@ -297,7 +310,7 @@ def client_for(server, project):
 
 # ----------------------------------------------------------------- state ---
 
-def state_dir(session_id):
+def state_dir(session_id: Optional[str]) -> str:
     """This session's state directory, created on first use.
 
     The session id is reduced to letters, digits, `-` and `_`, so it cannot
@@ -310,7 +323,7 @@ def state_dir(session_id):
     return path
 
 
-def record_write(session_id, entry):
+def record_write(session_id: Optional[str], entry: Dict[str, Any]) -> None:
     """One file per write, so parallel tool calls never race on a shared file."""
     d = state_dir(session_id)
     name = "w-%d-%d.json" % (int(time.time() * 1000000), os.getpid())
@@ -320,7 +333,7 @@ def record_write(session_id, entry):
     os.replace(tmp, os.path.join(d, name))
 
 
-def written(session_id):
+def written(session_id: Optional[str]) -> List[Dict[str, Any]]:
     """Every write this session recorded, for the Stop hook to re-check.
     An unreadable record is skipped rather than failing the hook.
     """
@@ -336,7 +349,8 @@ def written(session_id):
     return out
 
 
-def token_namespace(session_id, server, project, make_client=None):
+def token_namespace(session_id: Optional[str], server: Optional[str], project: str,
+                    make_client: Optional[MakeClient] = None) -> Optional[str]:
     """The namespace a read-back reaches - the token's own - or None.
 
     Read off the server once per session (Client.namespace, one GET) and kept
@@ -360,7 +374,7 @@ def token_namespace(session_id, server, project, make_client=None):
     return ns
 
 
-def counter(session_id, name, bump=False):
+def counter(session_id: Optional[str], name: str, bump: bool = False) -> int:
     """A per-session counter, read and optionally incremented.
 
     Used to report an infrastructure problem once per session rather than
@@ -378,7 +392,7 @@ def counter(session_id, name, bump=False):
     return n
 
 
-def sweep_stale():
+def sweep_stale() -> None:
     """Session folders older than STALE_DAYS are left by sessions long over."""
     root = STATE_ROOT or os.path.join(tempfile.gettempdir(), "vharness-hooks")
     if not os.path.isdir(root):
@@ -395,15 +409,16 @@ def sweep_stale():
 
 # ----------------------------------------------------------------- hooks ---
 
-def _context(text, user=None):
-    out = {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                  "additionalContext": text}}
+def _context(text: str, user: Optional[str] = None) -> str:
+    out: Dict[str, Any] = {"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                  "additionalContext": text}}
     if user:
         out["systemMessage"] = user
     return json.dumps(out)
 
 
-def post_tool_use(payload, make_client=None, env=None):
+def post_tool_use(payload: Dict[str, Any], make_client: Optional[MakeClient] = None,
+                  env: Optional[Mapping[str, str]] = None) -> Result:
     """Returns (exit_code, stdout, stderr)."""
     env = os.environ if env is None else env
     if disabled(env):
@@ -482,16 +497,16 @@ def post_tool_use(payload, make_client=None, env=None):
     problems, unverified, via = [], [], "?"
     try:
         client = (make_client or client_for)(server, project)
-        via = describe_connection(client.connection).split("\n")[0] \
-            if getattr(client, "connection", None) else client.server
+        conn = getattr(client, "connection", None)
+        via = describe_connection(conn).split("\n")[0] if conn else client.server
         # The resource and its service are read at the same time. One after the
         # other, each on a new connection, they were 1.5 s of the 1.8 s this
         # hook added to every write.
         reads = ([("written", kind, fqn)] if tool != "delete" else []) + \
                 ([("its service", "services", service)]
                  if service and kind == "procedures" else [])
-        found = in_parallel([lambda r=r: read_errors(client, r[1], r[2]) for r in reads],
-                            len(reads))
+        found = in_parallel([functools.partial(read_errors, client, r[1], r[2])
+                             for r in reads], len(reads))
         for (role, _k, _name), (ok, errs) in zip(reads, found):
             if not ok:
                 raise errs      # a VantiqError is handled below; anything else is a bug
@@ -546,14 +561,14 @@ def post_tool_use(payload, make_client=None, env=None):
     return 0, None, None
 
 
-def last_write(session_id):
+def last_write(session_id: Optional[str]) -> str:
     """The newest write record's file name, or "". Names sort by when they were made."""
     names = [fn for fn in os.listdir(state_dir(session_id))
              if fn.startswith("w-") and fn.endswith(".json")]
     return max(names) if names else ""
 
 
-def _mark(session_id, value=None):
+def _mark(session_id: Optional[str], value: Optional[str] = None) -> Optional[str]:
     """Read, or with `value` set, the point a check that let the session end reached."""
     path = os.path.join(state_dir(session_id), "checked-through")
     if value is not None:
@@ -567,7 +582,8 @@ def _mark(session_id, value=None):
         return None
 
 
-def stop(payload, make_client=None, env=None):
+def stop(payload: Dict[str, Any], make_client: Optional[MakeClient] = None,
+         env: Optional[Mapping[str, str]] = None) -> Result:
     """Returns (exit_code, stdout, stderr)."""
     env = os.environ if env is None else env
     if disabled(env):
@@ -627,7 +643,7 @@ def stop(payload, make_client=None, env=None):
     deadline, checked, problems = time.time() + STOP_BUDGET, 0, []
     late = object()
 
-    def read(client, kind, fqn):
+    def read(client: Client, kind: str, fqn: str) -> Any:
         return late if time.time() > deadline else read_errors(client, kind, fqn)
 
     try:
@@ -640,7 +656,7 @@ def stop(payload, make_client=None, env=None):
         todo = todo[:MAX_TRACKED]
         # In parallel: one after the other, on a new connection each, twenty
         # procedures took 16 s.
-        found = in_parallel([lambda t=t: read(*t) for t in todo], STOP_WORKERS)
+        found = in_parallel([functools.partial(read, *t) for t in todo], STOP_WORKERS)
         for (_client, kind, fqn), (ok, errs) in zip(todo, found):
             if not ok:
                 raise errs      # a VantiqError is handled below; anything else is a bug
@@ -705,11 +721,11 @@ def stop(payload, make_client=None, env=None):
 
 # --------------------------------------------------------------- install ---
 
-def _js_escape(name):
+def _js_escape(name: str) -> str:
     return re.sub(r"([.^$*+?()\[\]{}|\\/])", r"\\\1", name)
 
 
-def matcher(names=None):
+def matcher(names: Optional[Iterable[str]] = None) -> str:
     """Anchored, for the VIA write tools on every Vantiq connection known here.
 
     Named connections are listed so a VIA server called something without
@@ -721,7 +737,7 @@ def matcher(names=None):
     return "^mcp__(?:%s)__(?:%s)$" % ("|".join(alts), "|".join(WRITE_TOOLS + UNNAMED_TOOLS))
 
 
-def _is_ours(hook):
+def _is_ours(hook: Dict[str, Any]) -> bool:
     """True for an entry this harness installed, in either form it has used.
 
     Current: `<python> .../tools/vharness/vq.py hook <mode>`. Before the package
@@ -734,7 +750,8 @@ def _is_ours(hook):
     return len(args) >= 2 and args[0].endswith("vharness/vq.py") and args[1] == "hook"
 
 
-def install(project, remove=False, python=None, names=None):
+def install(project: str, remove: bool = False, python: Optional[str] = None,
+            names: Optional[Iterable[str]] = None) -> str:
     """Merge the hooks into <project>/.claude/settings.local.json. Returns the path.
 
     settings.local.json, not settings.json: the command is this machine's
@@ -751,16 +768,21 @@ def install(project, remove=False, python=None, names=None):
     """
     project = os.path.abspath(project)
     path = os.path.join(project, ".claude", "settings.local.json")
-    settings = {}
+    settings: Dict[str, Any] = {}
     if os.path.exists(path):
         with io.open(path, encoding="utf-8") as fh:
             raw = fh.read()
         if raw.strip():
             try:
-                settings = json.loads(raw)
+                loaded = json.loads(raw)
             except ValueError as exc:
                 raise VantiqError("%s is not valid JSON (%s); not touching it" % (path, exc))
-    hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
+            # Valid JSON that is not an object - a list - crashed `init` with an
+            # AttributeError. Found by type-checking this function.
+            if not isinstance(loaded, dict):
+                raise VantiqError("%s is not a JSON object; not touching it" % path)
+            settings = loaded
+    hooks: Dict[str, Any] = settings["hooks"] if isinstance(settings.get("hooks"), dict) else {}
 
     for event in ("PostToolUse", "Stop"):
         kept = []
@@ -807,7 +829,7 @@ def install(project, remove=False, python=None, names=None):
 
 # ------------------------------------------------------------------ main ---
 
-def shape(value, depth=0):
+def shape(value: Any, depth: int = 0) -> Any:
     """What a value is made of, never what it says: field names, types, lengths.
 
     A hook that says nothing is hard to diagnose from outside. The first real
@@ -826,7 +848,8 @@ def shape(value, depth=0):
     return None if value is None else type(value).__name__
 
 
-def _log(mode, payload, code, out, err, started, crashed=None):
+def _log(mode: str, payload: Dict[str, Any], code: int, out: Optional[str],
+         err: Optional[str], started: float, crashed: Optional[str] = None) -> None:
     """One line per hook run in VQ_HOOKS_LOG, if it is set. Never a value.
 
     The tool name is kept - it says which tool fired - and nothing else is: a
@@ -857,7 +880,7 @@ def _log(mode, payload, code, out, err, started, crashed=None):
         pass
 
 
-def main(argv):
+def main(argv: Sequence[str]) -> int:
     """Entry point for `vq.py hook <mode>`: hook JSON on stdin, the handler's
     output on stdout and stderr, its exit code returned.
 

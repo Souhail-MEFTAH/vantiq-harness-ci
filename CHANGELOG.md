@@ -36,6 +36,8 @@ distribution.
   package with no procedures was reported "clean".
 - `VQ_HOOKS_LOG=<file>`: a line per hook run - the tool, what the hook
   answered, and the shape of its input, never a value.
+- Type hints on `client.py` and `hooks.py`, the modules everything else and
+  every Claude Code session build on, checked by mypy in CI.
 - `push` marks each compile error as new, changed by the push, or already there
   before it, and names those it fixed. One broken procedure anywhere in the
   package failed every push, with no way to tell it from one the push made.
@@ -104,6 +106,10 @@ distribution.
 - The self-test read the real `~/.claude.json`: the tests of `init` and the
   hooks saw the developer's own VIA servers, and CI none. Every group now runs
   with an empty home folder.
+- Found by type-checking, and each now refused with a clear message: `init`
+  crashed when `.claude/settings.local.json` held valid JSON that was not an
+  object; a client given a token without its server failed later, on
+  `None + str`; and a server address with no host failed inside http.client.
 
 - `health`, `check`, push's compile gate and the namespace guard read at most
   the first 2,000 procedures, 500 services and rules, and 500 types of the whole

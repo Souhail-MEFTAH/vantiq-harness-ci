@@ -28,13 +28,19 @@ Among the things this encodes, each of which cost time to learn:
   * One select returns at most `limit` rows and says nothing about the rest,
     so whole resources are read in pages (select_all).
 """
+from __future__ import annotations
+
 import json
 import os
 import re
 import time
 import urllib.parse
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import __version__
+
+Row = Dict[str, Any]            # one record, as the server returned it
+Connection = Dict[str, Any]     # where a token came from, and the token
 
 # The network modules - http.client, ssl, urllib.request - are imported where a
 # request is made. The Stop hook runs at the end of every turn and usually has
@@ -63,7 +69,7 @@ VIA_PATH = "io.vantiq.via.mcpServer"
 _ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
-def _load_json(path):
+def _load_json(path: str) -> Any:
     """The parsed file, or None when it does not exist."""
     if not os.path.exists(path):
         return None
@@ -74,7 +80,7 @@ def _load_json(path):
         raise VantiqError("could not parse %s: %s" % (path, exc))
 
 
-def _same_dir(a, b):
+def _same_dir(a: str, b: str) -> bool:
     """True when two paths name the same directory.
 
     Claude Code keys local-scope servers in ~/.claude.json by the absolute path
@@ -83,12 +89,12 @@ def _same_dir(a, b):
     separator, has to be normalised first or its local-scope connection is
     invisible.
     """
-    def norm(p):
+    def norm(p: str) -> str:
         return os.path.normcase(os.path.abspath(p)).replace("\\", "/").rstrip("/")
     return norm(a) == norm(b)
 
 
-def _expand(value, env, where):
+def _expand(value: str, env: Mapping[str, str], where: str) -> str:
     """`${VAR}` and `${VAR:-default}`, expanded the way Claude Code expands them.
 
     A `.mcp.json` committed to a shared repository should not carry a token,
@@ -98,7 +104,7 @@ def _expand(value, env, where):
     successfully in the same folder. An unset variable with no default is an
     error here, as it is in Claude Code, rather than an empty token.
     """
-    def sub(m):
+    def sub(m: re.Match[str]) -> str:
         name, default = m.group(1), m.group(2)
         if name in env:
             return env[name]
@@ -109,7 +115,7 @@ def _expand(value, env, where):
     return _ENV_VAR.sub(sub, value)
 
 
-def _pick_vantiq(servers):
+def _pick_vantiq(servers: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
     """(name, entry) for the Vantiq connection in one scope's servers, or None.
 
     Most certain first: an entry whose URL is the VIA server; an entry named
@@ -141,7 +147,7 @@ def _pick_vantiq(servers):
     return ranked[0][1], ranked[0][2]
 
 
-def _scopes(project, home):
+def _scopes(project: str, home: str) -> List[Tuple[str, Any, str]]:
     """[(scope, servers, origin)] in Claude Code's precedence, most specific first."""
     user_file = os.path.join(home, ".claude.json")
     project_file = os.path.join(project, ".mcp.json")
@@ -157,7 +163,8 @@ def _scopes(project, home):
             ("user", user_cfg.get("mcpServers"), user_file)]
 
 
-def _connect(scope, name, entry, origin, env):
+def _connect(scope: str, name: str, entry: Dict[str, Any], origin: str,
+             env: Mapping[str, str]) -> Connection:
     """A usable connection from one config entry, or VantiqError saying why not."""
     where = "the Vantiq connection '%s' (%s scope, %s)" % (name, scope, origin)
     auth = (entry.get("headers") or {}).get("Authorization")
@@ -176,7 +183,8 @@ def _connect(scope, name, entry, origin, env):
             "others": []}
 
 
-def find_connection(project=None, home=None, env=None):
+def find_connection(project: Optional[str] = None, home: Optional[str] = None,
+                    env: Optional[Mapping[str, str]] = None) -> Connection:
     """The Vantiq VIA connection Claude Code uses in `project`, found the same way.
 
     Claude Code can hold that connection at three scopes, and they are read here
@@ -226,7 +234,9 @@ def find_connection(project=None, home=None, env=None):
     return conn
 
 
-def find_connection_named(name, project=None, home=None, env=None):
+def find_connection_named(name: str, project: Optional[str] = None,
+                          home: Optional[str] = None,
+                          env: Optional[Mapping[str, str]] = None) -> Connection:
     """The connection Claude Code knows by `name`, from its most specific scope.
 
     A hook knows exactly which server Claude wrote through - it is in the tool
@@ -247,7 +257,8 @@ def find_connection_named(name, project=None, home=None, env=None):
                       "user scope" % (name, project))
 
 
-def vantiq_connection_names(project=None, home=None):
+def vantiq_connection_names(project: Optional[str] = None,
+                            home: Optional[str] = None) -> List[str]:
     """Every server name, at any scope, that counts as a Vantiq connection here."""
     project = os.path.abspath(project or os.getcwd())
     home = home or os.path.expanduser("~")
@@ -259,7 +270,7 @@ def vantiq_connection_names(project=None, home=None):
     return sorted(names)
 
 
-def describe_connection(conn):
+def describe_connection(conn: Connection) -> str:
     """Which VIA connection is in use, for printing. Never includes the token.
 
     Adds a note for each other Vantiq connection Claude Code will also load in
@@ -277,7 +288,7 @@ def describe_connection(conn):
     return "\n".join(lines)
 
 
-def namespace_line(client):
+def namespace_line(client: Client) -> str:
     """Which namespace a command reads, as the server says, for its banner.
 
     The host alone is not enough. A live run named only test.vantiq.com, and the
@@ -290,7 +301,7 @@ def namespace_line(client):
         return "  namespace could not be determined: %s" % exc
 
 
-def build_line(client):
+def build_line(client: Client) -> str:
     """Which Vantiq build a command talks to, for its banner.
 
     A report that does not say which build it was made against cannot be
@@ -304,13 +315,13 @@ def build_line(client):
                                 (", built %s" % b["buildDate"]) if b.get("buildDate") else "")
 
 
-def creds_from_mcp(repo):
+def creds_from_mcp(repo: Optional[str]) -> Tuple[str, str]:
     """(server, token) for `repo`, via find_connection. Kept for existing scripts."""
     conn = find_connection(repo)
     return conn["server"], conn["token"]
 
 
-def looks_like_error(body):
+def looks_like_error(body: Any) -> bool:
     """True when a 200 body is actually an error.
 
     Vantiq returns errors as a LIST of {code, message} objects, which has the
@@ -324,7 +335,7 @@ def looks_like_error(body):
     return False
 
 
-def is_not_found(status, body):
+def is_not_found(status: int, body: Any) -> bool:
     """Missing resources answer 400 with a code, not 404.
 
     NR-33, verified live on 1.44.1 against `GET .../mcpservers/<missing>` and
@@ -360,7 +371,7 @@ SERVER_MANAGED = (
 )
 
 
-def strip_server_fields(record):
+def strip_server_fields(record: Dict[str, Any]) -> Dict[str, Any]:
     """A copy of `record` safe to PUT back. See SERVER_MANAGED.
 
     The GET-change-one-field-PUT round trip is the single most common way to
@@ -371,7 +382,7 @@ def strip_server_fields(record):
 
 # Resource paths that look right and are not. Checked on every call, because
 # each of these returns something plausible rather than an obvious refusal.
-def _path_trap(path, method="GET"):
+def _path_trap(path: str, method: str = "GET") -> Optional[str]:
     """The reason `path` is wrong, or None."""
     p = path.strip("/").split("?")[0]
     head = p.split("/")[0]
@@ -408,7 +419,7 @@ def _path_trap(path, method="GET"):
     return None
 
 
-def body_trap(resource, body):
+def body_trap(resource: str, body: Any) -> Optional[str]:
     """The reason this create body is wrong, or None.
 
     NC-11: `system.projects` has no `description`, unlike most resources, and
@@ -438,7 +449,7 @@ def body_trap(resource, body):
     return None
 
 
-def _modal(values):
+def _modal(values: Iterable[Optional[str]]) -> Optional[str]:
     """The most common non-empty value, or None.
 
     Used to infer the owning namespace from a listing without spending a round
@@ -448,7 +459,7 @@ def _modal(values):
     one, so `Client.namespace()` is the answer that is actually read back from
     the server, and it wins when it has been called.
     """
-    counts = {}
+    counts: Dict[str, int] = {}
     for v in values:
         if v:
             counts[v] = counts.get(v, 0) + 1
@@ -457,9 +468,11 @@ def _modal(values):
     return max(counts.items(), key=lambda kv: kv[1])[0]
 
 
-def _open(parts, timeout):
+def _open(parts: urllib.parse.SplitResult, timeout: float) -> Any:
     """A new connection to the host in `parts`, verified as urllib verified it."""
     import http.client
+    if not parts.hostname:
+        raise VantiqError("the server address %r has no host" % parts.geturl())
     if parts.scheme == "https":
         import ssl
         return http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout,
@@ -467,7 +480,7 @@ def _open(parts, timeout):
     return http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
 
 
-def _dropped(conn):
+def _dropped(conn: Any) -> bool:
     """True when a kept connection can no longer be used as it is.
 
     An idle connection the server has closed reads as ready: its end-of-file
@@ -484,13 +497,15 @@ def _dropped(conn):
         return True
 
 
-def belongs(name, package):
+def belongs(name: Optional[str], package: str) -> bool:
     """True when `name` is `package` or something inside it - not a sibling
     whose name merely starts the same way (`com.acme` is not `com.acmecorp`)."""
-    return bool(name) and (name == package or name.startswith(package + "."))
+    if not name:
+        return False
+    return name == package or name.startswith(package + ".")
 
 
-def procedure_fqn(row):
+def procedure_fqn(row: Row) -> str:
     """A procedure row's full name.
 
     In a service, `name` is the short name and the service is in
@@ -504,7 +519,7 @@ def procedure_fqn(row):
     return "%s.%s" % (svc, row.get("name")) if svc else (row.get("name") or "")
 
 
-def in_package(package):
+def in_package(package: str) -> Dict[str, Any]:
     """The server-side filter for the procedures in `package`: in one of its
     services, or in no service with the package in the name."""
     esc = re.escape(package)
@@ -512,12 +527,12 @@ def in_package(package):
                     {"serviceName": None, "name": {"$regex": "^%s\\." % esc}}]}
 
 
-def named_in(package):
+def named_in(package: str) -> Dict[str, Any]:
     """The server-side filter for resources whose `name` is in `package`."""
     return {"name": {"$regex": "^%s(\\.|$)" % re.escape(package)}}
 
 
-def error_text(body):
+def error_text(body: Any) -> str:
     """The `code: message` pairs of a Vantiq error body, joined for display."""
     rows = body if isinstance(body, list) else [body]
     return "; ".join("%s: %s" % (r.get("code"), r.get("message"))
@@ -532,23 +547,29 @@ class Client(object):
     `connection` records which one, without the token, so a caller can say
     which namespace it is about to touch.
     """
-    def __init__(self, repo=None, server=None, token=None, timeout=180):
+    def __init__(self, repo: Optional[str] = None, server: Optional[str] = None,
+                 token: Optional[str] = None, timeout: float = 180) -> None:
         # `connection` describes where the credentials came from, without the
         # token, so callers can say which namespace they are about to touch.
-        self.connection = None
+        self.connection: Optional[Connection] = None
         if token is None:
             conn = find_connection(repo)
             server, token = conn["server"], conn["token"]
             self.connection = dict((k, v) for k, v in conn.items() if k != "token")
-        self.server, self._token, self.timeout = server, token, timeout
-        self._namespace = None
-        self._build = None
-        self._idle = []             # (connection, when it was last used)
-        self._lock = None
-        self._proxied = None
+        if not server:
+            raise VantiqError("a token needs the server it belongs to")
+        self.server: str = server
+        self._token: str = token
+        self.timeout = timeout
+        self._namespace: Optional[str] = None
+        self._build: Optional[Dict[str, Any]] = None
+        self._idle: List[Tuple[Any, float]] = []    # (connection, when it was last used)
+        self._lock: Any = None                      # a threading.Lock, made on first use
+        self._proxied: Optional[bool] = None
 
     # ---------------------------------------------------------------- raw ---
-    def raw(self, method, path, body=None, query=None, api=True):
+    def raw(self, method: str, path: str, body: Any = None,
+            query: Optional[Mapping[str, Any]] = None, api: bool = True) -> Tuple[int, Any]:
         """One request. Returns (status, body), the body parsed as JSON when it is.
 
         Refuses before sending a path or POST body that matches a recorded trap
@@ -591,12 +612,12 @@ class Client(object):
         except ValueError:
             return status, raw.decode("utf-8", "replace")
 
-    def close(self):
+    def close(self) -> None:
         """Close the connections this client keeps open."""
         while self._idle:
             self._idle.pop()[0].close()
 
-    def _through_proxy(self, url):
+    def _through_proxy(self, url: str) -> bool:
         """True when the system routes this host through a proxy.
 
         Those requests go through urllib, as every request did before, so a
@@ -608,9 +629,10 @@ class Client(object):
             parts = urllib.parse.urlsplit(url)
             self._proxied = bool(urllib.request.getproxies().get(parts.scheme)) \
                 and not urllib.request.proxy_bypass(parts.hostname or "")
-        return self._proxied
+        return bool(self._proxied)
 
-    def _send_urllib(self, method, url, data, headers):
+    def _send_urllib(self, method: str, url: str, data: Optional[bytes],
+                     headers: Dict[str, str]) -> Tuple[int, Any]:
         """(status, body bytes) through urllib: the proxy path, and redirects."""
         import urllib.error
         import urllib.request
@@ -623,7 +645,8 @@ class Client(object):
         except urllib.error.URLError as exc:
             return 0, str(exc)
 
-    def _send_kept(self, method, url, data, headers):
+    def _send_kept(self, method: str, url: str, data: Optional[bytes],
+                   headers: Dict[str, str]) -> Tuple[int, Any]:
         """(status, body bytes) over a kept connection.
 
         A new HTTPS connection to test.vantiq.com took 840 ms a request; one kept
@@ -650,8 +673,9 @@ class Client(object):
                 return 0, "%s: %s" % (type(exc).__name__, exc)
             self._give(conn, resp)
             return resp.status, raw
+        return 0, "no answer"       # not reached: the second attempt always returns
 
-    def _take(self, parts, method):
+    def _take(self, parts: urllib.parse.SplitResult, method: str) -> Tuple[Any, bool]:
         """(connection, reused): a kept one if it is still usable, else a new one."""
         import threading
         if self._lock is None:
@@ -666,7 +690,7 @@ class Client(object):
                 return conn, True
         return _open(parts, self.timeout), False
 
-    def _give(self, conn, resp):
+    def _give(self, conn: Any, resp: Any) -> None:
         if resp.will_close:
             conn.close()
             return
@@ -676,7 +700,8 @@ class Client(object):
                 return
         conn.close()
 
-    def call(self, method, path, body=None, query=None, api=True):
+    def call(self, method: str, path: str, body: Any = None,
+             query: Optional[Mapping[str, Any]] = None, api: bool = True) -> Tuple[int, Any]:
         """raw(), with an error inside a 200 raised rather than returned."""
         status, body_out = self.raw(method, path, body, query, api)
         if status == 200 and looks_like_error(body_out):
@@ -685,13 +710,15 @@ class Client(object):
         return status, body_out
 
     # -------------------------------------------------------------- reads ---
-    def select(self, resource, where=None, props=None, limit=None):
+    def select(self, resource: str, where: Optional[Dict[str, Any]] = None,
+               props: Optional[Sequence[str]] = None,
+               limit: Optional[int] = None) -> List[Row]:
         """Rows of `resource` matching `where`, limited to `props` if given.
 
         Raises VantiqError on any status but 200, so an empty list always means
         nothing matched, never that the query failed.
         """
-        q = {}
+        q: Dict[str, Any] = {}
         if where:
             q["where"] = json.dumps(where)
         if props:
@@ -704,7 +731,8 @@ class Client(object):
                                                        json.dumps(body)[:300]))
         return body if isinstance(body, list) else []
 
-    def select_all(self, resource, where=None, props=None, page=PAGE):
+    def select_all(self, resource: str, where: Optional[Dict[str, Any]] = None,
+                   props: Optional[Sequence[str]] = None, page: int = PAGE) -> List[Row]:
         """EVERY row of `resource` matching `where`, however many there are.
 
         One select returns at most `limit` rows and says nothing about the rest.
@@ -722,7 +750,7 @@ class Client(object):
             w = dict(where or {})
             if last is not None:
                 w["_id"] = {"$gt": last}
-            q = {"sort": json.dumps({"_id": 1}), "limit": page}
+            q: Dict[str, Any] = {"sort": json.dumps({"_id": 1}), "limit": page}
             if w:
                 q["where"] = json.dumps(w)
             if props:
@@ -741,7 +769,7 @@ class Client(object):
                                   "rest cannot be read; refusing to call %d rows all of "
                                   "them" % (resource, len(out)))
 
-    def execute(self, fqn, params=None):
+    def execute(self, fqn: str, params: Optional[Dict[str, Any]] = None) -> Any:
         """Run a procedure by fully-qualified name and return its result.
 
         Raises VantiqError on any status but 200.
@@ -751,14 +779,14 @@ class Client(object):
             raise VantiqError("%s -> %s: %s" % (fqn, status, json.dumps(body)[:600]))
         return body
 
-    def document(self, name):
+    def document(self, name: str) -> str:
         """The SERVED bytes. Note /docs/, not the resources path."""
         status, body = self.raw("GET", "docs/" + name.lstrip("/"), api=False)
         if status != 200:
             raise VantiqError("document %s -> %s" % (name, status))
         return body if isinstance(body, str) else json.dumps(body)
 
-    def procedures(self, package, hand_written_only=True):
+    def procedures(self, package: str, hand_written_only: bool = True) -> Dict[str, str]:
         """Every procedure in a package, with its body.
 
         `name` is the short name and the package is in `serviceName`, so the
@@ -816,7 +844,7 @@ class Client(object):
                 out[fqn] = body.get("script") or ""
         return out
 
-    def namespace(self):
+    def namespace(self) -> str:
         """The namespace this TOKEN authenticates to, read off a real record.
 
         Two entries, from two contributors, and the same failure both times: the
@@ -858,7 +886,7 @@ class Client(object):
             self._namespace = ns
         return self._namespace
 
-    def build(self):
+    def build(self) -> Optional[Dict[str, Any]]:
         """The server's build, or None: {"buildVersion", "buildCommit", "buildDate"}.
 
         From the builtin `Context.buildInfo`, which returns the build and changes
@@ -880,7 +908,7 @@ class Client(object):
             self._build = body if ok else {}
         return self._build or None
 
-    def assert_namespace(self, expected):
+    def assert_namespace(self, expected: str) -> str:
         """Refuse to continue unless the token authenticates to `expected`.
 
         Call this before any write session. It is one round trip against a day
@@ -894,7 +922,7 @@ class Client(object):
         return actual
 
     # ------------------------------------------------------------- writes ---
-    def put(self, resource, name, record):
+    def put(self, resource: str, name: str, record: Dict[str, Any]) -> Tuple[int, Any]:
         """PUT a record the server gave you, with its own fields stripped.
 
         NR-36. `GET`, change one field, `PUT` it back is the obvious edit and it
@@ -910,7 +938,7 @@ class Client(object):
         return self.call("PUT", "%s/%s" % (resource, urllib.parse.quote(name)),
                          strip_server_fields(record))
 
-    def upsert(self, resource, definition, key="name"):
+    def upsert(self, resource: str, definition: Dict[str, Any], key: str = "name") -> Row:
         """Write, then PROVE it by reading the row back.
 
         Identity is (serviceName, name) where a serviceName exists. Keying on the
@@ -932,7 +960,7 @@ class Client(object):
         return rows[0]
 
     # ------------------------------------------------------------- health ---
-    def vail_errors(self, package):
+    def vail_errors(self, package: str) -> Dict[str, Any]:
         """Every compile error in the package, at BOTH levels.
 
         A procedure carries its own vailErrors and the parent service does not
@@ -968,7 +996,8 @@ class Client(object):
                     out["%s/%s" % (res, r["name"])] = r["vailErrors"]
         return out
 
-    def snapshot(self, package, resources=None):
+    def snapshot(self, package: str,
+                 resources: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         """{resource/name: ars_version} for everything in the package.
 
         Taken before and after a change, the difference is the honest answer to
@@ -993,7 +1022,8 @@ class Client(object):
         return out
 
 
-def diff_snapshot(before, after):
+def diff_snapshot(before: Dict[str, Any],
+                  after: Dict[str, Any]) -> Tuple[List[str], List[str], List[str]]:
     """(added, removed, changed) between two snapshots."""
     added = sorted(set(after) - set(before))
     removed = sorted(set(before) - set(after))

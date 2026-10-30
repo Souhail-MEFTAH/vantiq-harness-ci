@@ -576,6 +576,23 @@ def transport_cases():
             out.append(("no server at all is status 0, with the reason",
                         s == 0 and isinstance(b, str) and len(b) > 5))
 
+            # Two mistakes type-checking found, each now a clear refusal: a
+            # token with no server failed later on `None + str`, and an address
+            # with no host inside http.client.
+            from ..client import VantiqError as _VE
+            said = []
+            for make in (lambda: Client(token="t"),
+                         lambda: Client(server="http://", token="t").raw("GET", "x")):
+                try:
+                    make()
+                    said.append("accepted")
+                except _VE as exc:
+                    said.append(str(exc))
+                except Exception as exc:  # what each did before: a crash
+                    said.append("crashed: %r" % exc)
+            out.append(("a token with no server, or a server with no host, is refused clearly",
+                        "needs the server" in said[0] and "has no host" in said[1]))
+
         with proxies(HTTP_PROXY=here, NO_PROXY="127.0.0.1,localhost"):
             s, b = Client(server="http://vantiq.invalid", token="t", timeout=5).raw("GET", "x")
             out.append(("a proxy set in the environment is used, as urllib used it",

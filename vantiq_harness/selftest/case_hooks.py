@@ -726,6 +726,17 @@ def hook_install_cases():
         except VantiqError:
             refused = io.open(settings, encoding="utf-8").read() == "{ not json"
         out.append(("a malformed settings file is refused and left untouched", refused))
+        io.open(settings, "w", encoding="utf-8").write("[1, 2]")
+        try:
+            hooks.install(proj)
+            said = "accepted"
+        except VantiqError as exc:
+            said = str(exc)
+        except Exception as exc:  # what it did before: a crash, not a refusal
+            said = "crashed: %r" % exc
+        out.append(("settings that are JSON but not an object are refused, not a crash",
+                    "not a JSON object" in said
+                    and io.open(settings, encoding="utf-8").read() == "[1, 2]"))
 
         # An upgrade from the flat layout: its entries named hooks.py directly.
         # They have to be REPLACED, or the session runs both sets.

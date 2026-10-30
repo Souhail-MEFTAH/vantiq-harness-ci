@@ -44,5 +44,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install ruff
+      - run: python -m pip install ruff mypy
       - run: ruff check .
+      - name: Types, in the client and the hooks
+        run: mypy
