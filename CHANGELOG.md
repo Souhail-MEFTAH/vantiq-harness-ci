@@ -91,6 +91,13 @@ distribution.
 
 ### Fixed
 
+- Piped on Windows, output is cp1252, and a command printing server text
+  outside it - a compile error quoting a `✓` - crashed with UnicodeEncodeError.
+  Such characters are written as escapes.
+- The self-test read the real `~/.claude.json`: the tests of `init` and the
+  hooks saw the developer's own VIA servers, and CI none. Every group now runs
+  with an empty home folder.
+
 - `health`, `check`, push's compile gate and the namespace guard read at most
   the first 2,000 procedures, 500 services and rules, and 500 types of the whole
   namespace, then filtered to the package. In a larger namespace, part of the

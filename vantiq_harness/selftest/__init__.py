@@ -11,6 +11,7 @@ per area; GROUPS, below, is the run order.
 
 Run: python vq.py selftest
 """
+import os
 import sys
 
 from .case_assets import asset_cases
@@ -56,17 +57,39 @@ GROUPS = (
 )
 
 
+HOME_VARS = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
+
+
 def run_group(fn):
     """[(name, ok)] for one group. A group that raises is one failure.
 
     Without this, one group raising - a fixture that no longer matches, a
     regression that crashes instead of failing - aborted the whole run, and
     every group after it reported nothing at all.
+
+    Each group runs with an empty home folder. The harness reads Claude Code's
+    user configuration from there, and the tests of `init` and the hooks read
+    the real one: on one machine they found the developer's own VIA servers,
+    on CI none, and a test's result depended on whose machine it ran on.
     """
+    import shutil
+    import tempfile
+    home = tempfile.mkdtemp(prefix="vh-home-")
+    saved = dict((k, os.environ.get(k)) for k in HOME_VARS)
+    os.environ.update({"HOME": home, "USERPROFILE": home})
+    for k in ("HOMEDRIVE", "HOMEPATH"):
+        os.environ.pop(k, None)
     try:
         return list(fn())
     except Exception as exc:  # reported, never swallowed
         return [("the group itself raised %s: %s" % (type(exc).__name__, exc), False)]
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def main():

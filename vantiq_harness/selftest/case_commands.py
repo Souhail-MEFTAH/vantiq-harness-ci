@@ -266,6 +266,26 @@ def command_cases():
         code, text = run(["health", bare])
         out.append(("and is exit 0 on a package that compiles", code == 0))
 
+        # Piped on Windows, output is cp1252, and a compile error quoting a
+        # character outside it crashed the command.
+        served["client"] = namespace([
+            {"name": "ok", "serviceName": "com.acme.app.Svc", "script": "x",
+             "vailErrors": [{"message": "unexpected token near \"Température ✓\""}]}])
+        real_out = sys.stdout
+        sys.stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        try:
+            try:
+                code = cli.main(["health", bare])
+            except UnicodeEncodeError as exc:
+                code = "crashed: %s" % exc
+            sys.stdout.flush()
+            printed = sys.stdout.buffer.getvalue().decode("cp1252")
+        finally:
+            sys.stdout = real_out
+        out.append(("output a pipe cannot encode is escaped, not a crash (%s)" % code,
+                    code == 1 and "\\u2713" in printed and "Température" in printed))
+        served["client"] = linted
+
         console = os.path.join(root, "console")
         os.makedirs(console)
         io.open(os.path.join(console, "app.js"), "w", encoding="utf-8").write(
@@ -296,6 +316,12 @@ def command_cases():
             "# Mine\n\nmy own notes\n")
         code, text = run(["init", proj])
         code2, _text2 = run(["init", proj])
+        # The self-test gives every group an empty home folder, so `init` finds
+        # no connection at user scope: not the developer's, and not CI's.
+        out.append(("these run with an empty home folder, not the developer's",
+                    os.path.expanduser("~").startswith(tempfile.gettempdir())
+                    and not os.listdir(os.path.expanduser("~"))
+                    and "warning:" in text))
         md = io.open(os.path.join(proj, "CLAUDE.md"), encoding="utf-8").read()
         settings = os.path.join(proj, ".claude", "settings.local.json")
         vendored = os.path.join(proj, "tools", "vharness")

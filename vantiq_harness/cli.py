@@ -704,8 +704,24 @@ def parser():
     return p
 
 
+def _printable_output():
+    """Printing never crashes on a character the output cannot encode.
+
+    Piped on Windows, Python writes cp1252, and `vq.py health | ...` crashed
+    with UnicodeEncodeError on a compile error quoting a `✓` - text from the
+    server, which the harness does not choose. Such characters are now written
+    as `\\u2713` escapes instead.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass        # not a text stream that can be reconfigured: leave it
+
+
 def main(argv):
     """Run one command. Returns the process exit status."""
+    _printable_output()
     if not argv or argv[0] in ("help",):
         parser().print_help()
         return 0
