@@ -235,3 +235,57 @@ def asset_cases():
                [f.rule for f in broken] == ["project-unreadable"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # A workspace: `vq.py asset <workspace>` lints every assembly in it. One is
+    # clean, read entirely from disk - its interface from services/*.json, its
+    # procedures from procedures/ - and one exposes a service whose exported
+    # interface has no healthCheck. Folders without an assembly are passed
+    # over, and so are hidden ones.
+    import contextlib
+    import json
+    from .. import cli
+    ws = tempfile.mkdtemp()
+    try:
+        def export(folder, project, services, procedures=()):
+            for sub in ("projects", "services"):
+                os.makedirs(os.path.join(ws, folder, sub), exist_ok=True)
+            io.open(os.path.join(ws, folder, "projects", folder + ".json"), "w",
+                    encoding="utf-8").write(json.dumps(project))
+            for svc, ops in services.items():
+                io.open(os.path.join(ws, folder, "services", svc + ".json"), "w",
+                        encoding="utf-8").write(json.dumps(
+                            {"name": svc, "interface": [{"name": o} for o in ops]}))
+            for rel in procedures:
+                path = os.path.join(ws, folder, *rel.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                io.open(path, "w", encoding="utf-8").write("return 1\n")
+
+        export("thing", clean, {"com.vantiq.accel.demo.Thing": ["healthCheck", "doThing"]},
+               ["procedures/com/vantiq/accel/demo/Thing_healthCheck.vail"])
+        other = copy.deepcopy(clean)
+        other["name"] = "com.vantiq.accel.demo.Other"
+        other["resources"] = [{"resourceReference": "/services/com.vantiq.accel.demo.Other"},
+                              {"resourceReference":
+                               "/documents/com/vantiq/accel/demo/Other/README.md"}]
+        other["visibleResources"] = [
+            {"resourceReference": "/services/com.vantiq.accel.demo.Other"},
+            {"resourceReference": "/documents/com/vantiq/accel/demo/Other/README.md"}]
+        other.pop("configurationProperties")
+        other.pop("configurationMappings")
+        export("other", other, {"com.vantiq.accel.demo.Other": ["run"]})
+        os.makedirs(os.path.join(ws, "docs", "documents"))
+        # Hidden, and with a finding of its own, so reading it would show.
+        export(".hidden", other, {"com.vantiq.accel.demo.Other": ["run"]})
+
+        found = assetcheck.check_workspace(ws)
+        yield ("a workspace: the clean assembly is clean, read from disk alone (%s)"
+               % sorted(found), sorted(found) == ["other"])
+        rules = dict((f.rule, f.message) for f in found.get("other", []))
+        yield ("and the one whose exported service has no healthCheck is flagged, by name",
+               "healthcheck" in rules and "Other" in rules["healthcheck"])
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            code = cli.main(["asset", ws])
+        yield ("`asset <workspace>` counts the assemblies it checked, not every folder",
+               code == 1 and "2 assemblies checked" in buf.getvalue())
+    finally:
+        shutil.rmtree(ws, ignore_errors=True)

@@ -110,4 +110,46 @@ def ops_cases():
         cli._client = real_client
     out.append(("`ops` exits 1 when a read model could not be measured, 0 when all were",
                 failed == 1 and fine == 0))
+
+    # What runs whether or not anyone is there, as the report prints it.
+    class _Scheduled(_Server):
+        def __init__(self, tables, refuse=()):
+            _Server.__init__(self)
+            self.tables, self.refuse = tables, refuse
+
+        def select_all(self, resource, **kw):
+            if resource in self.refuse:
+                raise VantiqError("select %s -> 403: not allowed" % resource)
+            return self.tables.get(resource, [])
+
+    tables = {
+        "scheduledevents": [
+            {"name": "tick", "interval": 5000, "topic": "/demo/eda/simTick", "isActive": True},
+            {"name": "orphan", "interval": 500, "topic": "/demo/eda/nobody", "isActive": True}],
+        "rules": [{"name": "onTick",
+                   "source": 'RULE onTick\nWHEN EVENT OCCURS ON "/topics/demo/eda/simTick"'}]}
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        opscheck.report(None, "com.acme", ["Svc.getState"], nodes=3,
+                        client=_Scheduled(tables))
+    said = buf.getvalue()
+    out.append(("the report lists each scheduled event and what it costs a day, per node",
+                "tick" in said and "51,840/day" in said and "once PER CLUSTER NODE" in said))
+    out.append(("with each fault under the event that has it",
+                "below the 1000ms floor" in said.split("orphan", 1)[-1]))
+    out.append(("and the events firing into a topic nothing subscribes to",
+                "firing into a topic nothing subscribes to" in said
+                and "/demo/eda/nobody" in said.split("nothing subscribes to", 1)[-1]
+                and "/demo/eda/simTick" not in said.split("nothing subscribes to", 1)[-1]))
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        opscheck.report(None, "com.acme", ["Svc.getState"],
+                        client=_Scheduled(tables, refuse=("scheduledevents",)))
+    out.append(("scheduled events it cannot read are said to be unread, not absent",
+                "could not read scheduledevents" in buf.getvalue()
+                and "none in this namespace" not in buf.getvalue()))
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        opscheck.report(None, "com.acme", ["Svc.getState"],
+                        client=_Scheduled(tables, refuse=("rules",)))
+    out.append(("and rules it cannot read leave subscribers unchecked, not every event dead",
+                "could not cross-check subscribers" in buf.getvalue()
+                and "firing into a topic nothing subscribes to" not in buf.getvalue()))
     return out
