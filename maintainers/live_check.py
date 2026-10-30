@@ -286,8 +286,8 @@ def write_checks(run, project, package):
         run.check("the server accepted the write: %s"
                   % [w[2] for w in writes if w[:2] == ("POST", "procedures")],
                   any(w[:2] == ("POST", "procedures") and w[2] in (200, 201) for w in writes))
-        run.check("and push failed anyway, at the vailErrors gate",
-                  code == 1 and "VAIL ERRORS" in out, out[-900:])
+        run.check("and push failed anyway, at the vailErrors gate, calling the error new",
+                  code == 1 and "VAIL ERRORS" in out and "(new)" in out, out[-900:])
         os.remove(os.path.join(tree, "broken.vail"))
         c.raw("DELETE", "procedures/%s.broken" % svc)
 

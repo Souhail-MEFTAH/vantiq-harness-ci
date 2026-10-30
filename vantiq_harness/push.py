@@ -5,11 +5,12 @@
 The pipeline, in the order the failures demand:
 
   1. lint          static traps, before anything reaches the wire
-  2. snapshot      versions before, so the change can be stated exactly
+  2. snapshot      versions and compile errors before, so the change - and
+                   which errors it caused - can be stated exactly
   3. drift         local signatures against the DEPLOYED interface
-  4. push          each procedure, verified by read-back
+  4. push          every procedure, then every write proved by reading it back
   5. interface     rebuilt from the procedures the service now owns
-  6. vailErrors    at procedure AND service level
+  6. vailErrors    at procedure AND service level, each marked new or not
   7. smoke         call into each touched service; only execution proves it
   8. report        exactly which resources moved
 
@@ -31,8 +32,8 @@ import os
 import re
 import urllib.parse
 
-from .client import (Client, VantiqError, build_line, describe_connection, is_not_found,
-                     namespace_line)
+from .client import (Client, VantiqError, build_line, describe_connection, in_package,
+                     is_not_found, namespace_line)
 from .lint import SIG, check_tree
 from .source import blank
 
@@ -278,8 +279,10 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
         return 1
     services = sorted({p["serviceName"] for p in procs if p.get("serviceName")})
 
-    # 2. before
+    # 2. before. The compile errors too: one broken procedure anywhere in the
+    # package failed every push, with no way to tell it from one the push made.
     before = client.snapshot(package)
+    errs_before = client.vail_errors(package)
 
     # 3. drift, the interface trap, caught before the write
     drift = interface_drift(client, procs, package)
@@ -298,13 +301,37 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
     if drift:
         print(INDENT + "drift: %d signature change(s), proceeding as asked" % len(drift))
 
-    # 4. push
-    failed = []
+    # 4. push: every procedure, then every write proved by reading it back.
+    # Each was read back on its own, straight after its write: two requests a
+    # procedure. One paged read of the package after all of them proves the
+    # same thing - the row is there - in about half the requests.
+    failed, written = [], {}
     for p in procs:
+        key = (p.get("serviceName"), p.get("name"))
         try:
-            client.upsert("procedures", p)
-        except VantiqError as exc:
+            status, body = client.raw("POST", "procedures", p)
+        except VantiqError as exc:          # a recorded trap, refused before sending
             failed.append((p.get("name"), str(exc)[:200]))
+            continue
+        # A timeout (0, 504) usually means the write LANDED: the read decides.
+        if status not in (200, 201, 0, 504):
+            failed.append((p.get("name"), "%s: %s" % (status, json.dumps(body)[:200])))
+            continue
+        written[key] = status
+    there = set()
+    if written:
+        try:
+            rows = client.select_all("procedures", where=in_package(package),
+                                     props=["name", "serviceName"])
+            there = set((r.get("serviceName"), r.get("name")) for r in rows)
+        except VantiqError as exc:
+            failed += [(n, "could not be read back: %s" % str(exc)[:200])
+                       for (_s, n) in written]
+            written = {}
+    for (svc, name), status in sorted(written.items(), key=lambda kv: str(kv[0])):
+        if (svc, name) not in there:
+            failed.append((name, "written with status %s, and the row is not there"
+                           % status))
     print("%spushed: %d/%d verified by read-back" % (INDENT, len(procs) - len(failed),
                                                      len(procs)))
     for n, msg in failed:
@@ -321,12 +348,28 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
 
     # 6. vailErrors, both levels
     errs = client.vail_errors(package)
+    fixed = sorted(k for k in errs_before if k not in errs)
     if errs:
         print("\nVAIL ERRORS:")
-        for k, v in errs.items():
-            print("%s%s: %s" % (INDENT, k, json.dumps(v)[:400]))
+        caused = 0
+        for k, v in sorted(errs.items()):
+            if k not in errs_before:
+                tag, caused = "new", caused + 1
+            elif errs_before[k] != v:
+                tag, caused = "changed by this push", caused + 1
+            else:
+                tag = "already there before this push"
+            print("%s%s (%s): %s" % (INDENT, k, tag, json.dumps(v)[:400]))
+        if fixed:
+            print("%sfixed by this push: %s" % (INDENT, ", ".join(fixed)))
+        if not caused:
+            print("\n%sNone of these came from this push: each was there before it, "
+                  "unchanged. The push" % INDENT)
+            print("%sstill stops here, because a package that does not compile is not "
+                  "done." % INDENT)
         return 1
-    print(INDENT + "vailErrors: none, at procedure and service level")
+    print(INDENT + "vailErrors: none, at procedure and service level"
+          + (" (fixed by this push: %s)" % ", ".join(fixed) if fixed else ""))
 
     # 7. execution
     broken, tested, unverifiable = smoke(client, services)

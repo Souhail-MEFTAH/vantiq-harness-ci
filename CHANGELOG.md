@@ -34,6 +34,9 @@ distribution.
   parsed by hand, and an unknown one was refused by `push`, ignored by `ui`.
 - `check` says how much it linted, and exits 1 when that was nothing: a
   package with no procedures was reported "clean".
+- `push` marks each compile error as new, changed by the push, or already there
+  before it, and names those it fixed. One broken procedure anywhere in the
+  package failed every push, with no way to tell it from one the push made.
 - `maintainers/claims_audit.py`: every learning with its evidence status, the
   versions it names, whether it reports a platform defect, what enforces it and
   who else saw it, ordered for an engineering review.
@@ -85,6 +88,8 @@ distribution.
   every request: 840 ms a GET against test.vantiq.com, 280 ms over a kept one.
   A read on a connection the server has closed is sent again; a write never
   is. A configured proxy is used exactly as before.
+- `push` writes every procedure, then proves every write with one paged read:
+  about half the requests of reading each back after its write.
 - `ops` timings no longer include opening a connection for every call, which a
   screen polling the platform does not pay either. Earlier figures were high by
   roughly 0.4 s a call.

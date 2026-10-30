@@ -20,42 +20,56 @@ def push_cases():
     from .. import push
 
     class FakeClient(object):
+        """A server for push: what it writes, what it reads, and in what order."""
         server = "https://vantiq.example"
         connection = None
 
         def __init__(self, services=None, procedures=None, replies=None,
-                     service_post=200):
+                     service_post=200, errors=None, write_status=200, drop_writes=False):
             self.services = services or {}
             self.procedures = procedures or []
             self.replies = replies or {}
             self.service_post = service_post
-            self.upserts, self.executed = [], []
+            self.errors = list(errors or [])       # vail_errors, call by call
+            self.write_status, self.drop_writes = write_status, drop_writes
+            self.upserts, self.executed, self.posted, self.requests = [], [], [], []
 
         def call(self, method, path, body=None, **kw):
+            self.requests.append((method, path))
             name = _up.unquote(path.split("/", 1)[1]) if "/" in path else ""
             if method == "GET" and path.startswith("services/") and name in self.services:
                 return 200, self.services[name]
             return 400, [{"code": "io.vantiq.resource.not.found"}]
 
         def select(self, resource, where=None, props=None, limit=None):
+            self.requests.append(("GET", resource))
             svc = (where or {}).get("serviceName")
             return [dict(r) for r in self.procedures if r.get("serviceName") == svc]
 
+        def select_all(self, resource, where=None, props=None):
+            self.requests.append(("GET", resource))
+            landed = [] if self.drop_writes else self.upserts
+            return [{"name": r.get("name"), "serviceName": r.get("serviceName")}
+                    for r in self.procedures + landed]
+
         def raw(self, method, path, body=None, **kw):
+            self.requests.append((method, path))
             if path.startswith("procedures/"):
                 fqn = path.split("/", 1)[1]
                 self.executed.append(fqn)
                 return self.replies.get(fqn, (200, {"ok": True}))
+            if path == "procedures":
+                if self.write_status in (200, 201):
+                    self.upserts.append(body)
+                return self.write_status, body
+            self.posted.append(body)
             return self.service_post, {}
 
         def snapshot(self, package):
             return {"procedures/%s" % u["name"]: 2 for u in self.upserts}
 
-        def upsert(self, resource, definition):
-            self.upserts.append(definition)
-
         def vail_errors(self, package):
-            return {}
+            return self.errors.pop(0) if self.errors else {}
 
     out = []
 
@@ -169,8 +183,75 @@ def push_cases():
             code = push.run(os.path.join(root, "nowhere"), "com.acme", client=FakeClient())
         out.append(("run: a missing procedure tree is a message, not a traceback",
                     code == 1 and "no procedure tree" in buf.getvalue()))
+
+        # Writes, then one read that proves them all: about half the requests.
+        for n in ("two", "three"):
+            io.open(os.path.join(tree, "Svc", n + ".vail"), "w", encoding="utf-8").write(
+                "package com.acme\n\nSTATELESS PROCEDURE Svc.%s(): Object\n\nreturn 1\n" % n)
+        fc = FakeClient(procedures=rows)
+        code, text = go(fc)
+        writes = [r for r in fc.requests if r == ("POST", "procedures")]
+        reads = [r for r in fc.requests if r == ("GET", "procedures")]
+        out.append(("run: three procedures are three writes and one read-back, not six requests",
+                    code == 0 and len(writes) == 3 and "pushed: 3/3 verified by read-back" in text
+                    and fc.requests.index(writes[-1]) < fc.requests.index(reads[0])))
+        fc = FakeClient(drop_writes=True)           # nothing deployed, nothing lands
+        code, text = go(fc)
+        out.append(("run: a write answered 200 that is not there on read-back fails the push",
+                    code == 1 and "pushed: 0/3" in text
+                    and "written with status 200, and the row is not there" in text))
+        fc = FakeClient(procedures=rows, write_status=400)
+        code, text = go(fc)
+        out.append(("run: a refused write is named with its status",
+                    code == 1 and "FAILED" in text and "400" in text))
+        for n in ("two", "three"):
+            os.remove(os.path.join(tree, "Svc", n + ".vail"))
+
+        # Which compile errors this push caused, and which were there before it.
+        old = {"procedure/Svc.old": [{"message": "was broken before"}]}
+        mine = {"procedure/Svc.op": [{"message": "broken by this push"}]}
+        code, text = go(FakeClient(procedures=rows, errors=[old, dict(old, **mine)]))
+        out.append(("run: each compile error says whether this push caused it",
+                    code == 1 and "procedure/Svc.op (new)" in text
+                    and "procedure/Svc.old (already there before this push)" in text))
+        code, text = go(FakeClient(procedures=rows, errors=[old, old]))
+        out.append(("run: errors that were all there before are said to be, and still stop it",
+                    code == 1 and "None of these came from this push" in text))
+        code, text = go(FakeClient(procedures=rows, errors=[old, {}]))
+        out.append(("run: an error the push fixed is named",
+                    code == 0 and "fixed by this push: procedure/Svc.old" in text))
+
+        # The lint gate: README says push refuses to write if lint fails.
+        io.open(os.path.join(tree, "Svc", "loop.vail"), "w", encoding="utf-8").write(
+            "package com.acme\n\nSTATELESS PROCEDURE Svc.loop(): Object\n\n"
+            "var i = 0\nwhile (i < 3) {\n    i = i + 1\n}\nreturn i\n")
+        fc = FakeClient(procedures=rows)
+        code, text = go(fc)
+        out.append(("run: a lint finding stops the push before anything is sent",
+                    code == 1 and "LINT (nothing was pushed)" in text and "while-loop" in text
+                    and not [r for r in fc.requests if r[0] != "GET"]))
+        os.remove(os.path.join(tree, "Svc", "loop.vail"))
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+    # --- rebuild_interfaces: what push WRITES as the service's interface -------
+    fc = FakeClient(procedures=[
+        {"name": "zed", "serviceName": "com.acme.Svc", "isPrivate": False},
+        {"name": "op", "serviceName": "com.acme.Svc", "isPrivate": False,
+         "parameters": [{"name": "a", "type": "String"}], "description": "does a"},
+        {"name": "helper", "serviceName": "com.acme.Svc", "isPrivate": True,
+         "parameters": [{"name": "x"}]}])
+    result = push.rebuild_interfaces(fc, ["com.acme.Svc"])
+    sent = fc.posted[0] if fc.posted else {}
+    out.append(("rebuild: the interface is every public procedure, sorted, with its "
+                "parameters and description",
+                result == [("com.acme.Svc", 2, 200)] and sent.get("name") == "com.acme.Svc"
+                and sent.get("interface") == [
+                    {"name": "op", "parameters": [{"name": "a", "type": "String"}],
+                     "description": "does a"},
+                    {"name": "zed"}]))
+    out.append(("rebuild: a private procedure is not an operation",
+                "helper" not in [e["name"] for e in sent.get("interface", [])]))
 
     # --- collect: the filesystem is the manifest ----------------------------
     root = tempfile.mkdtemp()

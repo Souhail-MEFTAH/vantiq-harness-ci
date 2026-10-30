@@ -136,7 +136,7 @@ Run from the checkout as `python vq.py`, or inside a set-up project as
 | `health <project> [package] [--json]` | Compile state at procedure and service level, for every resource in the package. | no |
 | `asset <asset or workspace> [--json]` | Lint an assembly in export form for what fails at install or configuration time. Needs no connection, so it runs in review and CI. | no |
 | `ops <project> [package] [ReadModel ...]` | What an idle browser tab costs per day, and what runs on a schedule whether or not anyone is there. | no, but it **executes** the read models it measures: the ones you name, or the package's `get*` procedures |
-| `push <project> <package> [--allow-drift]` | Push `src/procedures` through every gate: lint, interface drift, push with read-back, interface rebuild, `vailErrors` at both levels, then call a procedure in each touched service. Refuses to write if lint fails, or if a signature has drifted from the deployed interface unless `--allow-drift` is given. | **yes** |
+| `push <project> <package> [--allow-drift]` | Push `src/procedures` through every gate: lint, interface drift, push with read-back, interface rebuild, `vailErrors` at both levels, then call a procedure in each touched service. Refuses to write if lint fails, or if a signature has drifted from the deployed interface unless `--allow-drift` is given. Each compile error is marked as new, changed by the push, or already there before it. | **yes** |
 | `ui <project> [--house] [--json]` | Lint a hosted console. `--house` adds the one style rule. | no |
 | `hooks <project> on\|off` | Install or remove the hooks on their own. | no |
 | `selftest` | Run every assertion the harness carries. | no |
