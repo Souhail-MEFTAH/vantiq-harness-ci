@@ -150,17 +150,190 @@ def cli_cases():
         real_run, push.run = push.run, record
         try:
             cli.main(["push", root, "com.acme", "--allow-drift"])
-            try:
-                cli.main(["push", root, "com.acme", "--force"])
-                refused = ""
-            except SystemExit as exc:
-                refused = str(exc)
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                refused = cli.main(["push", root, "com.acme", "--force"])
         finally:
             push.run = real_run
         out.append(("`push --allow-drift` reaches the drift gate",
                     seen.get("allow_drift") is True))
-        out.append(("an unknown push flag is refused rather than ignored",
-                    refused.startswith("push takes one flag")))
+        out.append(("an unknown flag is refused, against the command's own usage",
+                    refused == 2 and "unrecognized arguments: --force" in buf.getvalue()
+                    and "usage: vq.py push" in buf.getvalue()))
     finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return out
+
+
+def command_cases():
+    """Each command as a user runs it, through `main`, against an in-memory
+    namespace: check, health, ui, asset and their --json, init, and hooks.
+
+    Until these, the commands themselves were exercised only by hand.
+    """
+    import contextlib
+    import json
+    import shutil
+    import tempfile
+    from .. import cli
+    from .case_connections import _Served
+
+    def run(argv):
+        """(exit status, what it printed). A SystemExit's message is the output."""
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            try:
+                code = cli.main(argv)
+            except SystemExit as exc:
+                return "exit", str(exc)
+        return code, buf.getvalue()
+
+    head = "package com.acme.app\n\nPROCEDURE Svc.%s(): Object\n\n"
+    loop = "var i = 0\nwhile (i < 3) {\n    i = i + 1\n}\nreturn i\n"
+    build = {"buildVersion": "1.45.0-SNAPSHOT", "buildCommit": "59dfc4d", "buildDate": "d"}
+
+    def namespace(procs, services=("com.acme.app.Svc",)):
+        c = _Served({
+            "services": [{"_id": "s%d" % i, "name": n} for i, n in
+                         enumerate(list(services) + ["io.vantiq.Platform"])],
+            "procedures": [dict(p, _id="p%03d" % i, ars_createdBy="dev",
+                                ars_namespace="mine") for i, p in enumerate(procs)],
+            "types": [{"_id": "t1", "name": "com.acme.app.T", "ars_namespace": "mine"}]},
+            replies={"Context.buildInfo": (200, build)}).client
+        c.connection = {"name": "vantiq", "scope": "project", "host": "vantiq.example",
+                        "others": []}
+        return c
+
+    linted = namespace([
+        {"name": "ok", "serviceName": "com.acme.app.Svc", "script": head % "ok" + "return 1\n"},
+        {"name": "loop", "serviceName": "com.acme.app.Svc", "script": head % "loop" + loop}])
+    out = []
+    root = tempfile.mkdtemp()
+    served = {"client": linted}
+    # The Client class is replaced, not _client, so the real banner code runs:
+    # --json has to keep it off stdout, and only this can show it does.
+    real_client = cli.Client
+    cli.Client = lambda repo=None: served["client"]
+    try:
+        bare = os.path.join(root, "bare")
+        os.makedirs(bare)
+
+        code, text = run(["check", bare])
+        out.append(("check names the connection, discovers the package, and lints what is "
+                    "deployed, saying how much",
+                    code == 1 and "VIA connection 'vantiq'" in text and "com.acme.app" in text
+                    and "while-loop" in text and "2 procedures linted" in text))
+        code, text = run(["check", bare, "--json"])
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            doc = {}
+        out.append(("check --json prints one JSON document, and only that",
+                    doc.get("command") == "check" and doc.get("linted") == 2
+                    and doc.get("clean") is False and doc.get("source") == "deployed"))
+        out.append(("with the finding, the namespace and the build inside it",
+                    [f.get("rule") for f in doc.get("findings", [])] == ["while-loop"]
+                    and doc.get("namespace") == "mine"
+                    and (doc.get("build") or {}).get("buildVersion") == "1.45.0-SNAPSHOT"
+                    and code == 1))
+
+        code, text = run(["check", bare, "com.nothing"])
+        out.append(("a package with nothing in it is exit 1, not a clean result",
+                    code == 1 and "nothing to lint" in text and "clean" not in text))
+        code, text = run(["check", bare, "com.nothing", "--json"])
+        doc = json.loads(text) if text.strip().startswith("{") else {}
+        out.append(("and in JSON, linted 0 and not clean",
+                    doc.get("linted") == 0 and doc.get("clean") is False))
+
+        tree = os.path.join(root, "tree")
+        os.makedirs(os.path.join(tree, "src", "procedures", "Svc"))
+        io.open(os.path.join(tree, "src", "procedures", "Svc", "ok.vail"), "w",
+                encoding="utf-8").write(head % "ok" + "return 1\n")
+        code, text = run(["check", tree])
+        out.append(("with a source tree, check lints that, and counts the files",
+                    code == 0 and "1 .vail file linted; clean" in text))
+
+        served["client"] = namespace([
+            {"name": "ok", "serviceName": "com.acme.app.Svc", "script": "x",
+             "vailErrors": [{"message": "does not compile"}]}])
+        code, text = run(["health", bare])
+        out.append(("health reports what will not compile, exit 1",
+                    code == 1 and "procedure/Svc.ok" in text))
+        code, text = run(["health", bare, "--json"])
+        doc = json.loads(text) if text.strip().startswith("{") else {}
+        out.append(("health --json carries the errors",
+                    doc.get("command") == "health" and doc.get("clean") is False
+                    and "procedure/Svc.ok" in doc.get("errors", {})))
+        served["client"] = linted
+        code, text = run(["health", bare])
+        out.append(("and is exit 0 on a package that compiles", code == 0))
+
+        console = os.path.join(root, "console")
+        os.makedirs(console)
+        io.open(os.path.join(console, "app.js"), "w", encoding="utf-8").write(
+            "x" * 4000 + "\nconst ws = new WebSocket(u);\nws.send(JSON.stringify("
+            "{op: \"subscribe\", resourceId: \"/topics/triage/escalations\"}))\n")
+        code, text = run(["ui", console, "--json"])
+        doc = json.loads(text) if text.strip().startswith("{") else {}
+        out.append(("ui --json carries its findings, by file",
+                    code == 1 and doc.get("linted") == 1 and any(
+                        f.get("rule") == "topic-subscription" and f.get("file") == "app.js"
+                        for f in doc.get("findings", []))))
+
+        asset = os.path.join(root, "asset")
+        os.makedirs(os.path.join(asset, "projects"))
+        io.open(os.path.join(asset, "projects", "thing.json"), "w", encoding="utf-8").write(
+            json.dumps({"name": "com.acme.Thing", "isAssembly": True}))
+        code, text = run(["asset", asset, "--json"])
+        doc = json.loads(text) if text.strip().startswith("{") else {}
+        out.append(("asset --json carries its findings (%d)" % len(doc.get("findings", [])),
+                    doc.get("command") == "asset" and doc.get("checked") == 1
+                    and doc.get("clean") is False and doc.get("findings")
+                    and all("rule" in f and "message" in f for f in doc["findings"])))
+
+        # init: the command the README says to start with.
+        proj = os.path.join(root, "proj")
+        os.makedirs(proj)
+        io.open(os.path.join(proj, "CLAUDE.md"), "w", encoding="utf-8").write(
+            "# Mine\n\nmy own notes\n")
+        code, text = run(["init", proj])
+        code2, _text2 = run(["init", proj])
+        md = io.open(os.path.join(proj, "CLAUDE.md"), encoding="utf-8").read()
+        settings = os.path.join(proj, ".claude", "settings.local.json")
+        vendored = os.path.join(proj, "tools", "vharness")
+        out.append(("init vendors the harness, self-test included, and its licence",
+                    code == 0 and os.path.exists(os.path.join(vendored, "vq.py"))
+                    and os.path.exists(os.path.join(vendored, "vantiq_harness", "selftest",
+                                                    "__init__.py"))
+                    and all(os.path.exists(os.path.join(vendored, f))
+                            for f in ("LICENSE", "NOTICE", "NOTES.md"))))
+        out.append(("it keeps the project's CLAUDE.md, and a re-run does not add a second section",
+                    code2 == 0 and md.startswith("# Mine\n\nmy own notes")
+                    and md.count(cli.MARK_BEGIN) == 1 and md.count(cli.MARK_END) == 1))
+        ours = json.load(io.open(settings, encoding="utf-8")) if os.path.exists(settings) else {}
+        out.append(("and installs both hooks",
+                    sorted((ours.get("hooks") or {})) == ["PostToolUse", "Stop"]))
+
+        quiet = os.path.join(root, "nohooks")
+        os.makedirs(quiet)
+        code, text = run(["init", quiet, "--no-hooks"])
+        out.append(("init --no-hooks leaves the hooks out",
+                    code == 0 and not os.path.exists(
+                        os.path.join(quiet, ".claude", "settings.local.json"))))
+
+        code, text = run(["hooks", proj, "off"])
+        off = json.load(io.open(settings, encoding="utf-8"))
+        code_on, _t = run(["hooks", proj, "on"])
+        on = json.load(io.open(settings, encoding="utf-8"))
+        out.append(("hooks off removes them, hooks on puts them back",
+                    code == 0 and not off.get("hooks") and code_on == 0
+                    and sorted(on.get("hooks", {})) == ["PostToolUse", "Stop"]))
+        code, text = run(["hooks", bare, "on"])
+        out.append(("hooks on in a project without the harness says to run init",
+                    code == "exit" and "vq.py init" in text))
+
+        code, text = run(["check", "-h"])
+        out.append(("every command has its own help",
+                    code == 0 and "usage: vq.py check" in text and "--json" in text))
+    finally:
+        cli.Client = real_client
         shutil.rmtree(root, ignore_errors=True)
     return out

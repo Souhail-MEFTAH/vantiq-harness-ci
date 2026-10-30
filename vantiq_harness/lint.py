@@ -1581,7 +1581,7 @@ def check_text(text, expect=None):
     return out
 
 
-def check_namespace(client, package):
+def check_namespace(client, package, linted=None):
     """Lint what is DEPLOYED, with no local source tree.
 
     This is the common case, not the exception. Of the Vantiq projects on this
@@ -1599,6 +1599,8 @@ def check_namespace(client, package):
     for fqn, script in sources.items():
         if not script:
             continue
+        if linted is not None:
+            linted.append(fqn)
         found = [f for f in check_text(script) if f.rule not in skip]
         if found:
             results[fqn] = found
@@ -1651,8 +1653,12 @@ def _expected_names(dirpath, filename):
     return tuple(dict.fromkeys(names))
 
 
-def check_tree(root):
-    """Every .vail under root. Returns {path: [Finding]}."""
+def check_tree(root, linted=None):
+    """Every .vail under root. Returns {path: [Finding]}.
+
+    `linted`, a list if given, receives each path actually linted, so a caller
+    can tell "clean" from "nothing was there".
+    """
     files, results = {}, {}
     for dirpath, _dirs, names in os.walk(root):
         for fn in sorted(names):
@@ -1664,6 +1670,8 @@ def check_tree(root):
             if GENERATED.search(text[:400]):
                 continue
             files[path] = text
+            if linted is not None:
+                linted.append(path)
             found = check_text(text, _expected_names(dirpath, fn))
             if found:
                 results[path] = found

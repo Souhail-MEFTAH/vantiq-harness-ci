@@ -14,7 +14,7 @@ Run: python vq.py selftest
 import sys
 
 from .case_assets import asset_cases
-from .case_commands import cli_cases, copy_cases
+from .case_commands import cli_cases, command_cases, copy_cases
 from .case_connections import client_cases, connection_cases, read_cases, transport_cases
 from .case_console import ui_cases
 from .case_hooks import (hook_failure_cases, hook_fire_cases, hook_install_cases,
@@ -47,6 +47,7 @@ GROUPS = (
     ("assets", asset_cases),
     ("copies", copy_cases),
     ("command line", cli_cases),
+    ("commands", command_cases),
     ("REST traps", client_cases),
     ("client reads", read_cases),
     ("kept connections", transport_cases),

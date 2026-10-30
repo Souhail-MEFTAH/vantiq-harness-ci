@@ -28,6 +28,12 @@ distribution.
   current.
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request
   templates, `.editorconfig`, and `vq.py --version`.
+- `--json` on `check`, `health`, `asset` and `ui`: one JSON document, with the
+  same exit status, for CI and other tools.
+- `vq.py <command> -h`. The command line is built on `argparse`; flags were
+  parsed by hand, and an unknown one was refused by `push`, ignored by `ui`.
+- `check` says how much it linted, and exits 1 when that was nothing: a
+  package with no procedures was reported "clean".
 - `maintainers/claims_audit.py`: every learning with its evidence status, the
   versions it names, whether it reports a platform defect, what enforces it and
   who else saw it, ordered for an engineering review.

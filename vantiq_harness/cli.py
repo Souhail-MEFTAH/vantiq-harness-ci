@@ -2,25 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """vq: one entry point for the Vantiq harness.
 
-    python vq.py check   <project> [package]   lint what is deployed
-    python vq.py asset   <asset|workspace>     lint an assembly before publishing
-    python vq.py ui      <project> [--house]   lint the console(s)
-    python vq.py push    <project> <package> [--allow-drift]   the full pipeline, with gates
-    python vq.py ops     <project> [package] [ReadModel ...]
-    python vq.py health  <project> [package]   compile state, both levels
-    python vq.py selftest                      prove the rules still hold
-    python vq.py init    <project> [--no-hooks]  START HERE on a new project
-    python vq.py hooks   <project> [on|off]    the Claude Code hooks on their own
-    python vq.py install <project>             copy the files only, no CLAUDE.md
-    python vq.py package <dest>                a clean copy to hand to someone else
-    python vq.py --version                     the version of this copy
+    python vq.py init    <project> [--no-hooks]          START HERE on a new project
+    python vq.py check   <project> [package] [--json]    lint the VAIL
+    python vq.py health  <project> [package] [--json]    compile state, both levels
+    python vq.py asset   <asset|workspace> [--json]      lint an assembly before publishing
+    python vq.py ui      <project> [--house] [--json]    lint the console(s)
+    python vq.py push    <project> <package> [--allow-drift]   the pipeline, with gates
+    python vq.py ops     <project> [package] [ReadModel ...]   what a screen costs a day
+    python vq.py hooks   <project> [on|off]              the Claude Code hooks on their own
+    python vq.py install <project>                       copy the files only, no CLAUDE.md
+    python vq.py package <dest>                          a copy to hand to someone else
+    python vq.py selftest                                prove the rules still hold
+    python vq.py <command> -h                            one command's arguments
 
 `<project>` is the folder you run Claude Code in, connected to Vantiq VIA at any
 scope: local, the project's .mcp.json, or user. The package is discovered from the
 namespace when omitted, because on a project you did not set up you will not
 know it, and guessing wrong reports a clean sweep of nothing.
+
+`--json` prints one JSON document and nothing else, for CI and other tools; the
+exit status is the same as without it.
 """
-import inspect
+import argparse
+import json
 import os
 import sys
 
@@ -54,76 +58,116 @@ def discover_package(client):
     return max(pkgs.items(), key=lambda kv: kv[1])[0]
 
 
-def _client(project):
+def _client(project, quiet=False):
     """A client on the VIA connection Claude Code uses in `project`, announced.
 
     It always says which connection, because writes land in whatever namespace
     the token belongs to (DM-21, NR-51), and a clean result read from one
-    namespace says nothing about another.
+    namespace says nothing about another. `quiet` is for --json, which carries
+    the same facts inside its document instead (see _where).
     """
     try:
         c = Client(repo=project)
     except VantiqError as exc:
         raise SystemExit(str(exc))
-    print(describe_connection(c.connection))
-    print(namespace_line(c))
-    print(build_line(c))
+    if not quiet:
+        print(describe_connection(c.connection))
+        print(namespace_line(c))
+        print(build_line(c))
     return c
 
 
-def cmd_check(project, package=None):
+def _where(c):
+    """The connection, namespace and build, for a --json document."""
+    try:
+        ns = c.namespace()
+    except VantiqError:
+        ns = None
+    return {"connection": c.connection, "namespace": ns, "build": c.build()}
+
+
+def _emit(doc):
+    print(json.dumps(doc, indent=2, sort_keys=True))
+
+
+def _finding(f, **where):
+    return dict(where, rule=f.rule, note=f.note or None, message=f.message,
+                **({"line": f.line} if getattr(f, "line", None) else {}))
+
+
+def cmd_check(project, package=None, as_json=False):
     """Lint the VAIL: the local src/procedures tree if there is one, otherwise
-    what is deployed under the package. Returns 1 if anything is found.
+    what is deployed under the package. Returns 1 if anything is found, and 1
+    if there was nothing to lint: "clean" about nothing is not clean.
     """
     import collections
     from .lint import check_namespace, check_tree
-    c = _client(project)
+    say = (lambda *a: None) if as_json else print
+    c = _client(project, quiet=as_json)
     package = package or discover_package(c)
     if not package:
         raise SystemExit("could not find an application package in this namespace")
     tree = os.path.join(project, "src", "procedures")
+    linted = []
     if os.path.isdir(tree):
-        print("linting the source tree at src/procedures")
-        res = check_tree(tree)
+        say("linting the source tree at src/procedures")
+        source, what = "tree", ".vail file"
+        res = check_tree(tree, linted=linted)
 
         def label(key):
             return os.path.basename(key)
     else:
-        print("no src/procedures; linting what is DEPLOYED in %s" % package)
-        res = check_namespace(c, package)
+        say("no src/procedures; linting what is DEPLOYED in %s" % package)
+        source, what = "deployed", "procedure"
+        res = check_namespace(c, package, linted=linted)
 
         def label(key):
             return key.split(".", 3)[-1]
     counts = collections.Counter(f.rule for fs in res.values() for f in fs)
+    if as_json:
+        _emit(dict(_where(c), command="check", package=package, source=source,
+                   linted=len(linted), clean=bool(linted) and not counts,
+                   findings=[_finding(f, resource=label(k))
+                             for k, fs in sorted(res.items()) for f in fs]))
     for key, fs in sorted(res.items()):
         for f in fs:
             note = (" [note %s]" % f.note) if f.note else ""
-            print("  %-46s:%-5d %s%s\n      %s"
-                  % (label(key)[:46], f.line, f.rule, note, f.message))
-    print("\n%s" % (dict(counts) if counts else "clean"))
+            say("  %-46s:%-5d %s%s\n      %s"
+                % (label(key)[:46], f.line, f.rule, note, f.message))
+    if not linted:
+        say("\nnothing to lint: no %s found%s" % (
+            what, "" if source == "tree" else " in %s" % package))
+        return 1
+    say("\n%d %s%s linted; %s" % (len(linted), what, "" if len(linted) == 1 else "s",
+                                  dict(counts) if counts else "clean"))
     return 1 if counts else 0
 
 
-def cmd_ui(project, *flags):
+def cmd_ui(project, house=False, as_json=False):
     """Lint the hosted console files under `project`: .html and .js over 4 KB,
-    minified bundles skipped. `--house` adds the house-style rules.
+    minified bundles skipped. `house` adds the house-style rules.
     """
     import collections
     from .uilint import check_file
-    house = "--house" in flags
+    say = (lambda *a: None) if as_json else print
+    files = console_files(project)
     found = []
-    for p in console_files(project):
+    for p in files:
         fs = check_file(p, house_style=house)
         if fs:
             found.append((os.path.relpath(p, project), fs))
     total = collections.Counter()
     for rel, fs in found:
-        print("  %s" % rel)
+        say("  %s" % rel)
         for f in fs:
             total[f.rule] += 1
             note = (" [note %s]" % f.note) if f.note else ""
-            print("      :%-5d %-20s %s%s" % (f.line, f.rule, f.message[:80], note))
-    print("\n%s" % (dict(total) if total else "clean"))
+            say("      :%-5d %-20s %s%s" % (f.line, f.rule, f.message[:80], note))
+    if as_json:
+        _emit({"command": "ui", "linted": len(files), "clean": not total,
+               "findings": [_finding(f, file=rel) for rel, fs in found for f in fs]})
+    say("\n%d file%s linted; %s" % (len(files), "" if len(files) == 1 else "s",
+                                    dict(total) if total else "clean"))
     return 1 if total else 0
 
 
@@ -147,19 +191,15 @@ def console_files(project):
     return out
 
 
-def cmd_push(project, package, *flags):
+def cmd_push(project, package, allow_drift=False):
     """Push src/procedures to the namespace through every gate in push.run.
 
     `--allow-drift` lets a push change a signature on a service that declares
     its interface; the interface is rebuilt from the pushed procedures in the
-    same run. The drift gate's message names this flag, which until now
-    existed only as a keyword argument nobody on the command line could pass.
+    same run. The drift gate's message names this flag.
     """
     from . import push
-    unknown = [f for f in flags if f != "--allow-drift"]
-    if unknown:
-        raise SystemExit("push takes one flag, --allow-drift; not %s" % ", ".join(unknown))
-    return push.run(project, package, allow_drift="--allow-drift" in flags)
+    return push.run(project, package, allow_drift=allow_drift)
 
 
 def cmd_ops(project, package=None, *models):
@@ -191,15 +231,21 @@ def _guess_read_models(client, package):
     return sorted(out)[:8]
 
 
-def cmd_health(project, package=None):
+def cmd_health(project, package=None, as_json=False):
     """Compile state of the package, at procedure AND service level.
 
     Returns 1 if anything will not compile. A clean result is not proof that
     the services assemble; only executing one is (see push.smoke).
     """
-    c = _client(project)
+    c = _client(project, quiet=as_json)
     package = package or discover_package(c)
+    if not package:
+        raise SystemExit("could not find an application package in this namespace")
     errs = c.vail_errors(package)
+    if as_json:
+        _emit(dict(_where(c), command="health", package=package, clean=not errs,
+                   errors=errs))
+        return 1 if errs else 0
     print("package: %s on %s" % (package, c.server))
     if errs:
         for k, v in errs.items():
@@ -374,7 +420,7 @@ def _behaviour_count():
     return int(cells[-1]) if cells else None
 
 
-def cmd_init(project, *flags):
+def cmd_init(project, no_hooks=False):
     """Set a project up so Claude knows the harness exists. Start here.
 
     `install` copies the files; that is necessary and not sufficient. A harness
@@ -420,7 +466,7 @@ def cmd_init(project, *flags):
     print("%s CLAUDE.md" % verb)
 
     hooked = False
-    if "--no-hooks" not in flags:
+    if not no_hooks:
         hooked = _install_hooks(project)
 
     print("")
@@ -467,7 +513,7 @@ def cmd_hooks(project, state="on"):
     return 0 if (ok or state == "off") else 1
 
 
-def cmd_asset(path, *flags):
+def cmd_asset(path, as_json=False):
     """Lint a reusable asset - an assembly - in export form, before publishing.
 
     This is the install-time half. `check` asks whether the VAIL compiles;
@@ -497,6 +543,11 @@ def cmd_asset(path, *flags):
             raise SystemExit("no assembly definition under %s; expected an export "
                              "tree with projects/<name>.json" % path)
     counts = collections.Counter(f.rule for fs in res.values() for f in fs)
+    if as_json:
+        _emit({"command": "asset", "checked": scanned, "clean": not counts,
+               "findings": [dict(_finding(f, asset=a), snippet=f.snippet or None)
+                            for a, fs in sorted(res.items()) for f in fs]})
+        return 1 if counts else 0
     for asset, fs in sorted(res.items()):
         print("  %s" % asset)
         for f in fs:
@@ -556,38 +607,134 @@ def cmd_hook(mode=""):
     return hooks.main(["hook", mode])
 
 
-COMMANDS = {"package": cmd_package, "check": cmd_check, "ui": cmd_ui, "push": cmd_push, "ops": cmd_ops,
-            "health": cmd_health, "selftest": cmd_selftest, "install": cmd_install,
-            "init": cmd_init, "hooks": cmd_hooks, "asset": cmd_asset,
-            "hook": cmd_hook}
+class _WrongArguments(Exception):
+    def __init__(self, parser, message):
+        Exception.__init__(self, message)
+        self.parser = parser
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse, reporting a mistake to main() instead of exiting the process."""
+
+    def error(self, message):
+        raise _WrongArguments(self, message)
+
+
+def parser():
+    """Every command, its arguments, and its one-line help.
+
+    One parser per command, so `vq.py <command> -h` works and an unknown flag
+    is refused the same way everywhere. Flags were parsed by hand: `push` said
+    "push takes one flag", `ui` ignored any it did not know, and no command
+    had help of its own.
+    """
+    p = _Parser(prog="vq.py", description=__doc__.split("\n\n")[0],
+                epilog=__doc__.split("\n\n", 2)[2],
+                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("-V", "--version", action="version",
+                   version="vantiq-harness %s" % __version__)
+    sub = p.add_subparsers(dest="command", metavar="<command>")
+
+    p.commands = {}
+
+    def command(name, fn, help_text):
+        c = sub.add_parser(name, help=help_text, description=help_text)
+        c.set_defaults(fn=fn)
+        p.commands[name] = c
+        return c
+
+    def project(c):
+        c.add_argument("project", help="the folder you run Claude Code in")
+
+    def as_json(c):
+        c.add_argument("--json", dest="as_json", action="store_true",
+                       help="print one JSON document and nothing else")
+
+    c = command("init", cmd_init, "START HERE: vendor the harness, write CLAUDE.md, "
+                                  "install the hooks")
+    project(c)
+    c.add_argument("--no-hooks", action="store_true", help="leave the hooks out")
+
+    c = command("check", cmd_check, "lint the VAIL: src/procedures, or what is deployed")
+    project(c)
+    c.add_argument("package", nargs="?", help="discovered from the namespace if omitted")
+    as_json(c)
+
+    c = command("health", cmd_health, "compile state of the package, procedure and service")
+    project(c)
+    c.add_argument("package", nargs="?", help="discovered from the namespace if omitted")
+    as_json(c)
+
+    c = command("asset", cmd_asset, "lint an assembly, or a workspace of them, in export form")
+    c.add_argument("path", help="an exported assembly, or a folder of them")
+    as_json(c)
+
+    c = command("ui", cmd_ui, "lint the hosted console files")
+    project(c)
+    c.add_argument("--house", action="store_true", help="add the house-style rules")
+    as_json(c)
+
+    c = command("push", cmd_push, "push src/procedures through every gate - this WRITES")
+    project(c)
+    c.add_argument("package")
+    c.add_argument("--allow-drift", action="store_true",
+                   help="let a signature change on a service that declares its interface")
+
+    c = command("ops", cmd_ops, "what the read models a screen polls cost per day - "
+                                "this EXECUTES them")
+    project(c)
+    c.add_argument("package", nargs="?", help="discovered from the namespace if omitted")
+    c.add_argument("models", nargs="*", metavar="ReadModel",
+                   help="Service.procedure to time; the package's get* if none")
+
+    c = command("hooks", cmd_hooks, "install or remove the Claude Code hooks on their own")
+    project(c)
+    c.add_argument("state", nargs="?", default="on", choices=("on", "off"))
+
+    c = command("install", cmd_install, "copy the files only, no CLAUDE.md, no hooks")
+    project(c)
+
+    c = command("package", cmd_package, "a standalone copy to hand to someone else")
+    c.add_argument("dest")
+
+    command("selftest", cmd_selftest, "run every assertion the harness carries")
+
+    c = command("hook", cmd_hook, "the entry point the installed hooks run")
+    c.add_argument("mode", choices=("post-tool-use", "stop"))
+    return p
 
 
 def main(argv):
     """Run one command. Returns the process exit status."""
-    if not argv or argv[0] in ("-h", "--help", "help"):
-        print(__doc__)
+    if not argv or argv[0] in ("help",):
+        parser().print_help()
         return 0
-    if argv[0] in ("-V", "--version", "version"):
-        print("vantiq-harness %s" % __version__)
-        return 0
-    cmd = argv[0]
-    fn = COMMANDS.get(cmd)
-    if fn is None:
-        print("unknown command %r\n" % cmd)
-        print(__doc__)
-        return 2
-    # Check the arguments BEFORE calling. Catching TypeError around the call
-    # reported every TypeError raised anywhere inside a command - a bug - as
-    # "wrong arguments", which sent the user hunting for a typo that was not
-    # theirs.
+    if argv[0] == "version":
+        argv = ["--version"]
+    p = parser()
     try:
-        inspect.signature(fn).bind(*argv[1:])
-    except TypeError as exc:
-        print("wrong arguments for %s: %s\n" % (cmd, exc))
-        print(__doc__)
+        args, extra = p.parse_known_args(argv)
+        if extra:
+            # Reported against the command, with its usage, not the top level.
+            raise _WrongArguments(p.commands.get(getattr(args, "command", None), p),
+                                  "unrecognized arguments: %s" % " ".join(extra))
+    except _WrongArguments as exc:
+        print("wrong arguments for %s: %s\n" % (exc.parser.prog, exc))
+        print(exc.parser.format_usage())
         return 2
+    except SystemExit as exc:           # -h and --version
+        return exc.code or 0
+    if not getattr(args, "fn", None):
+        p.print_help()
+        return 2
+    kw = dict(vars(args))
+    fn = kw.pop("fn")
+    kw.pop("command")
+    models = kw.pop("models", None)
     try:
-        return fn(*argv[1:]) or 0
+        if models is not None:
+            return fn(kw.pop("project"), kw.pop("package"), *models) or 0
+        return fn(**kw) or 0
     except VantiqError as exc:
         print("vantiq: %s" % exc)
         return 1

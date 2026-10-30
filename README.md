@@ -130,13 +130,13 @@ Run from the checkout as `python vq.py`, or inside a set-up project as
 
 | Command | What it does | Writes to the namespace? |
 |---|---|---|
-| `init <project>` | Vendor the harness, write the `CLAUDE.md` section, install the hooks. | no |
-| `check <project> [package]` | Lint the VAIL: the project's `src/procedures` if it has one, otherwise what is **deployed**. The package is discovered from the namespace when omitted. | no |
-| `health <project> [package]` | Compile state at procedure and service level. | no |
-| `asset <asset or workspace>` | Lint an assembly in export form for what fails at install or configuration time. Needs no connection, so it runs in review and CI. | no |
-| `ops <project> [package]` | What an idle browser tab costs per day, and what runs on a schedule whether or not anyone is there. | no, but it **executes** the read models it measures: the ones you name, or the package's `get*` procedures |
+| `init <project> [--no-hooks]` | Vendor the harness, write the `CLAUDE.md` section, install the hooks. | no |
+| `check <project> [package] [--json]` | Lint the VAIL: the project's `src/procedures` if it has one, otherwise what is **deployed**. The package is discovered from the namespace when omitted. Says how much it linted, and exits 1 if that was nothing. | no |
+| `health <project> [package] [--json]` | Compile state at procedure and service level, for every resource in the package. | no |
+| `asset <asset or workspace> [--json]` | Lint an assembly in export form for what fails at install or configuration time. Needs no connection, so it runs in review and CI. | no |
+| `ops <project> [package] [ReadModel ...]` | What an idle browser tab costs per day, and what runs on a schedule whether or not anyone is there. | no, but it **executes** the read models it measures: the ones you name, or the package's `get*` procedures |
 | `push <project> <package> [--allow-drift]` | Push `src/procedures` through every gate: lint, interface drift, push with read-back, interface rebuild, `vailErrors` at both levels, then call a procedure in each touched service. Refuses to write if lint fails, or if a signature has drifted from the deployed interface unless `--allow-drift` is given. | **yes** |
-| `ui <project> [--house]` | Lint a hosted console. `--house` adds the one style rule. | no |
+| `ui <project> [--house] [--json]` | Lint a hosted console. `--house` adds the one style rule. | no |
 | `hooks <project> on\|off` | Install or remove the hooks on their own. | no |
 | `selftest` | Run every assertion the harness carries. | no |
 | `install <project>`, `package <dest>` | Vendor the files only, or make a standalone copy to hand to someone. | no |
@@ -150,6 +150,11 @@ platform builtin `Context.buildInfo`, which returns it and changes nothing.
 
 `ops` exits 1 if any read model it was asked to measure could not be called,
 and says why; it gives no daily figure unless every one was measured.
+
+`vq.py <command> -h` lists a command's arguments. With `--json`, `check`,
+`health`, `asset` and `ui` print one JSON document and nothing else - the
+findings, and for the first two the connection, namespace and build - with the
+same exit status, for CI and other tools. The token is never in it.
 
 Projects built through VIA usually have **no local VAIL at all** - Claude writes
 straight into the namespace - so `check` lints what is deployed by default.
