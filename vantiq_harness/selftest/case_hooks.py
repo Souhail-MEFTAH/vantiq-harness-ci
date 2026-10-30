@@ -409,6 +409,48 @@ def hook_failure_cases():
         out.append(("input that is not a hook payload is ignored", code == 0 and not printed))
         code, printed, err = entry(["hook", "nonsense"], "{}")
         out.append(("an unknown mode is exit 1, with the usage", code == 1 and "usage" in err))
+
+        # VQ_HOOKS_LOG: what each hook run received and answered, by shape only.
+        log = os.path.join(b.root, "hooks.log")
+        token = "Ab3-dEf_Gh1jKl2-Mn3oPq4_Rs5tUv6-Wx7yZa8bC9d" + "="     # never a literal
+        script = "package com.acme\n// key %s\nPROCEDURE Svc.op(): Object\nreturn 1\n" % token
+        record = _json.dumps({"name": "com.acme.Svc.op", "serviceName": "com.acme.Svc"})
+        saved_env = dict((k, os.environ.get(k)) for k in ("VQ_HOOKS_LOG", "CLAUDE_PROJECT_DIR"))
+        os.environ.update({"VQ_HOOKS_LOG": log, "CLAUDE_PROJECT_DIR": b.root})
+        try:
+            entry(["hook", "post-tool-use"], _json.dumps({
+                "session_id": "logged", "tool_name": "mcp__vantiq__upsert",
+                "tool_input": {"resource": "system.procedures", "instance": {"script": script}},
+                "tool_response": [{"type": "text", "text": record},
+                                  {"type": "text", "text": "REMINDER: check vailErrors"}]}))
+            entry(["hook", "stop"], _json.dumps({"session_id": "logged"}))
+            hooks.stop = broken
+            try:
+                entry(["hook", "stop"], _json.dumps({"session_id": "logged"}))
+            finally:
+                hooks.stop = real_stop
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        text = io.open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+        lines = [_json.loads(ln) for ln in text.splitlines() if ln.strip()]
+        first = lines[0] if lines else {}
+        resp = ((first.get("payload") or {}).get("tool_response")) or []
+        out.append(("VQ_HOOKS_LOG has a line per run: the tool, what it answered, the "
+                    "payload's shape",
+                    [ln.get("mode") for ln in lines] == ["post-tool-use", "stop", "stop"]
+                    and first.get("tool") == "mcp__vantiq__upsert"
+                    and first["payload"]["tool_input"]["instance"] == {
+                        "script": "str(%d)" % len(script)}
+                    and resp[:1] == ["list of 2"] and len(resp) == 3
+                    and first.get("said") == "context"
+                    and lines[-1].get("said") == "crashed: KeyError"))
+        out.append(("and never a value: no source, no record, no token",
+                    text and token not in text and "package com.acme" not in text
+                    and "REMINDER" not in text and "com.acme.Svc" not in text))
         out.append(b.read_only())
         return out
     finally:

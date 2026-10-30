@@ -108,6 +108,12 @@ connection Claude wrote through, which matters when a folder has two. If a hook
 cannot check - no connection, a rejected token, a timeout - it says so once and
 never blocks.
 
+To see what a hook received and answered - when it says nothing and you expected
+it to say something - set `VQ_HOOKS_LOG` to a file. Each run appends a line: the
+tool, what the hook answered, how long it took, and the shape of its input -
+field names, types and lengths, never a value - so the file can go into a bug
+report as it is.
+
 **What they cost**, measured against test.vantiq.com on two days
 (`maintainers/bench_hooks.py`): 1.1 s to 1.3 s after each VIA write, which is
 mostly opening a connection to read the resource and its service; 0.13 s to

@@ -807,6 +807,56 @@ def install(project, remove=False, python=None, names=None):
 
 # ------------------------------------------------------------------ main ---
 
+def shape(value, depth=0):
+    """What a value is made of, never what it says: field names, types, lengths.
+
+    A hook that says nothing is hard to diagnose from outside. The first real
+    session's skipped writes took a full transcript to explain; the shape of
+    the payload - a script and no name, a record followed by a second text
+    block - says it in one line, with nothing in it worth redacting.
+    """
+    if depth > 8:
+        return "..."
+    if isinstance(value, dict):
+        return dict((str(k)[:40], shape(v, depth + 1)) for k, v in sorted(value.items())[:40])
+    if isinstance(value, list):
+        return ["list of %d" % len(value)] + [shape(v, depth + 1) for v in value[:5]]
+    if isinstance(value, str):
+        return "str(%d)" % len(value)
+    return None if value is None else type(value).__name__
+
+
+def _log(mode, payload, code, out, err, started, crashed=None):
+    """One line per hook run in VQ_HOOKS_LOG, if it is set. Never a value.
+
+    The tool name is kept - it says which tool fired - and nothing else is: a
+    payload carries source code, records and, in a tool's response, whatever
+    the server sent back.
+    """
+    path = os.environ.get("VQ_HOOKS_LOG")
+    if not path:
+        return
+    try:
+        said = "nothing"
+        if crashed:
+            said = "crashed: %s" % crashed
+        elif out:
+            doc = _json(out) or {}
+            said = "block" if doc.get("decision") == "block" else \
+                "context" if (doc.get("hookSpecificOutput") or {}).get("additionalContext") \
+                else "systemMessage" if doc.get("systemMessage") else "output"
+        elif err:
+            said = "stderr"
+        rest = dict((k, v) for k, v in payload.items() if k not in ("tool_name", "session_id"))
+        line = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "mode": mode,
+                "tool": payload.get("tool_name"), "exit": code, "said": said,
+                "ms": int((time.time() - started) * 1000), "payload": shape(rest)}
+        with io.open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, sort_keys=True) + "\n")
+    except Exception:  # a log must never be why a hook failed
+        pass
+
+
 def main(argv):
     """Entry point for `vq.py hook <mode>`: hook JSON on stdin, the handler's
     output on stdout and stderr, its exit code returned.
@@ -823,13 +873,16 @@ def main(argv):
     payload = _json(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
     if not isinstance(payload, dict):
         return 0
+    started = time.time()
     try:
         code, out, err = handler(payload)
     except Exception as exc:  # a bug in a hook must never wedge a session
+        _log(mode, payload, 1, None, None, started, crashed=type(exc).__name__)
         err_text = "vantiq-harness hook failed and did not check anything: %s\n" % exc
         sys.stderr.buffer.write(err_text.encode("utf-8", "replace")) \
             if hasattr(sys.stderr, "buffer") else sys.stderr.write(err_text)
         return 1
+    _log(mode, payload, code, out, err, started)
     if out:
         sys.stdout.write(out)
     if err:

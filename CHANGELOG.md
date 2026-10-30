@@ -34,6 +34,8 @@ distribution.
   parsed by hand, and an unknown one was refused by `push`, ignored by `ui`.
 - `check` says how much it linted, and exits 1 when that was nothing: a
   package with no procedures was reported "clean".
+- `VQ_HOOKS_LOG=<file>`: a line per hook run - the tool, what the hook
+  answered, and the shape of its input, never a value.
 - `push` marks each compile error as new, changed by the push, or already there
   before it, and names those it fixed. One broken procedure anywhere in the
   package failed every push, with no way to tell it from one the push made.
