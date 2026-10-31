@@ -356,6 +356,40 @@ def command_cases():
         out.append(("hooks on in a project without the harness says to run init",
                     code == "exit" and "vq.py init" in text))
 
+        # The --json shape: versioned, and exactly what the README documents,
+        # so a pipeline built on it is not broken by a field nobody announced.
+        import re as _re
+        served["client"] = linted
+        emitted = {}
+        for argv in (["check", bare, "--json"], ["health", bare, "--json"],
+                     ["ui", console, "--json"], ["asset", asset, "--json"]):
+            code, text = run(argv)
+            d = json.loads(text) if text.strip().startswith("{") else {}
+            each = set()
+            for f in d.get("findings") or []:
+                each |= set(f)
+            emitted[argv[0]] = (d.get("schema"), set(d), each)
+        out.append(("every --json document says its schema version (%s)"
+                    % sorted(set(v[0] for v in emitted.values()), key=str),
+                    all(v[0] == cli.JSON_SCHEMA == 1 for v in emitted.values())))
+        readme = os.path.join(cli.ROOT, "README.md")
+        if os.path.exists(readme):
+            table = io.open(readme, encoding="utf-8").read().split("Schema 1:", 1)[-1]
+            documented = {}
+            for row in table.strip().split("\n\n")[0].splitlines()[2:]:
+                cells = [c.strip() for c in row.strip().strip("|").split("|")]
+                fields = set(_re.findall(r"`(\w+)`", cells[1])) - {"tree", "deployed"}
+                documented[cells[0].strip("`")] = (fields, set(_re.findall(r"`(\w+)`", cells[2])))
+            drift = sorted(k for k in emitted if k not in documented
+                           or emitted[k][1] != documented[k][0]
+                           or (emitted[k][2] and emitted[k][2] != documented[k][1]))
+            out.append(("each document has exactly the fields the README lists (drift: %s)"
+                        % (", ".join(drift) or "none"),
+                        not drift and set(documented) == set(emitted)))
+        else:
+            out.append(("(the README is not in this copy; its field list is checked in the "
+                        "checkout)", True))
+
         code, text = run(["check", "-h"])
         out.append(("every command has its own help",
                     code == 0 and "usage: vq.py check" in text and "--json" in text))

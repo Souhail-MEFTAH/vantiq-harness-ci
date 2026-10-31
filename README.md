@@ -159,9 +159,24 @@ platform builtin `Context.buildInfo`, which returns it and changes nothing.
 and says why; it gives no daily figure unless every one was measured.
 
 `vq.py <command> -h` lists a command's arguments. With `--json`, `check`,
-`health`, `asset` and `ui` print one JSON document and nothing else - the
-findings, and for the first two the connection, namespace and build - with the
-same exit status, for CI and other tools. The token is never in it.
+`health`, `asset` and `ui` print one JSON document and nothing else, with the
+same exit status, for CI and other tools. The token is never in it. Every
+document carries `schema`, the version of its shape: adding a field leaves it
+alone, and renaming or removing one, or changing what one means, raises it.
+Schema 1:
+
+| Command | Fields | Each finding |
+|---|---|---|
+| `check` | `schema`, `command`, `package`, `source` (`tree` or `deployed`), `linted` (how many), `clean`, `findings`, `connection`, `namespace`, `build` | `resource`, `line`, `rule`, `note`, `message` |
+| `health` | `schema`, `command`, `package`, `clean`, `errors` (compile errors by resource), `connection`, `namespace`, `build` | - |
+| `asset` | `schema`, `command`, `checked` (assemblies), `clean`, `findings` | `asset`, `rule`, `note`, `message`, `snippet` |
+| `ui` | `schema`, `command`, `linted` (files), `clean`, `findings` | `file`, `line`, `rule`, `note`, `message` |
+
+`clean` means nothing was found. For `check` it also means something was
+linted: with nothing to lint, `clean` is false and the exit status is 1. Read
+`linted` and `checked` to see how much was looked at. `connection` names the VIA
+connection - its name, scope, host and server, and the file it came from - and
+never holds the token.
 
 Projects built through VIA usually have **no local VAIL at all** - Claude writes
 straight into the namespace - so `check` lints what is deployed by default.

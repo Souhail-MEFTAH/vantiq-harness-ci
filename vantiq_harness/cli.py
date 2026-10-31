@@ -86,8 +86,15 @@ def _where(c):
     return {"connection": c.connection, "namespace": ns, "build": c.build()}
 
 
+# The version of every --json document's shape, in its `schema` field. Adding a
+# field leaves it alone; renaming or removing one, or changing what one means,
+# raises it, so a pipeline that reads these can refuse a shape it does not know.
+# The fields are listed in the README, and a test holds the two together.
+JSON_SCHEMA = 1
+
+
 def _emit(doc):
-    print(json.dumps(doc, indent=2, sort_keys=True))
+    print(json.dumps(dict(doc, schema=JSON_SCHEMA), indent=2, sort_keys=True))
 
 
 def _finding(f, **where):

@@ -29,7 +29,9 @@ distribution.
 - `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request
   templates, `.editorconfig`, and `vq.py --version`.
 - `--json` on `check`, `health`, `asset` and `ui`: one JSON document, with the
-  same exit status, for CI and other tools.
+  same exit status, for CI and other tools. Each carries `schema`, the version
+  of its shape, and the README lists every field; a test holds the two
+  together.
 - `vq.py <command> -h`. The command line is built on `argparse`; flags were
   parsed by hand, and an unknown one was refused by `push`, ignored by `ui`.
 - `check` says how much it linted, and exits 1 when that was nothing: a
