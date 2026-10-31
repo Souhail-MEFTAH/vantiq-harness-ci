@@ -390,6 +390,13 @@ def command_cases():
             out.append(("(the README is not in this copy; its field list is checked in the "
                         "checkout)", True))
 
+        import subprocess
+        p = subprocess.run([sys.executable, "-m", "vantiq_harness", "--version"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True, cwd=cli.ROOT)
+        out.append(("`python -m vantiq_harness` runs the same command line",
+                    p.returncode == 0 and p.stdout.startswith("vantiq-harness ")))
+
         code, text = run(["check", "-h"])
         out.append(("every command has its own help",
                     code == 0 and "usage: vq.py check" in text and "--json" in text))

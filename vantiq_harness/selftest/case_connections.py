@@ -213,12 +213,12 @@ class _Served(object):
     - and records every request, so a test sees what reached the server.
     """
 
-    def __init__(self, tables=None, docs=None, replies=None, drop_writes=False):
+    def __init__(self, tables=None, docs=None, replies=None, drop_writes=False, refuse=()):
         from ..client import Client
 
         served = self
         self.tables, self.docs, self.replies = tables or {}, docs or {}, replies or {}
-        self.drop_writes, self.seen = drop_writes, []
+        self.drop_writes, self.seen, self.refuse, self.puts = drop_writes, [], refuse, []
 
         class Wired(Client):
             def raw(self, method, path, body=None, query=None, api=True):
@@ -254,6 +254,11 @@ class _Served(object):
             return (200, self.docs[name]) if name in self.docs else (404, "")
         resource, _sep, name = path.partition("/")
         name = _up.unquote(name)
+        if resource in self.refuse:
+            return 403, [{"code": "io.vantiq.authorization", "message": "not allowed"}]
+        if method == "PUT" and name:
+            self.puts.append((path, body))
+            return 200, body
         rows = self.tables.get(resource, [])
         if method == "GET" and not name:
             where = _json.loads(query["where"]) if "where" in query else None
@@ -433,6 +438,40 @@ def read_cases():
         missing = str(exc)
     out.append(("a write that answered 200 and is not there is an error",
                 "is not there" in missing))
+
+    # put: the GET-change-PUT round trip, with the server's own fields out (NR-36).
+    from ..client import diff_snapshot
+    p = _Served()
+    status, _b = p.client.put("genaiflows", "com.acme.flow", {
+        "_id": "x", "name": "com.acme.flow", "ars_version": 3, "ars_modifiedBy": "me",
+        "vailErrors": None, "currentState": "bound", "steps": [1]})
+    out.append(("put sends the record back without the fields the server manages (NR-36)",
+                status == 200 and p.puts == [("genaiflows/com.acme.flow",
+                                              {"name": "com.acme.flow", "steps": [1]})]))
+
+    # snapshot and diff_snapshot: what a push says it changed.
+    tables = {
+        "procedures": [{"_id": "1", "name": "op", "serviceName": "com.acme.Svc", "ars_version": 1},
+                       {"_id": "2", "name": "com.acme.lonely", "serviceName": None,
+                        "ars_version": 1},
+                       {"_id": "3", "name": "x", "serviceName": "com.acmecorp.Svc",
+                        "ars_version": 1}],
+        "services": [{"_id": "s", "name": "com.acme.Svc", "ars_version": 2}]}
+    s = _Served(tables, refuse=("types",))
+    before = s.client.snapshot("com.acme", resources=("procedures", "services", "types"))
+    out.append(("snapshot covers the package, its no-service procedures, not a sibling, "
+                "and skips what it cannot read",
+                before == {"procedures/com.acme.Svc.op": 1, "procedures/com.acme.lonely": 1,
+                           "services/com.acme.Svc": 2}))
+    tables["procedures"][0]["ars_version"] = 2
+    del tables["procedures"][1]
+    tables["procedures"].append({"_id": "4", "name": "new", "serviceName": "com.acme.Svc",
+                                 "ars_version": 1})
+    after = s.client.snapshot("com.acme", resources=("procedures", "services", "types"))
+    out.append(("and diff_snapshot says what was added, removed and changed",
+                diff_snapshot(before, after) == (["procedures/com.acme.Svc.new"],
+                                                 ["procedures/com.acme.lonely"],
+                                                 ["procedures/com.acme.Svc.op"])))
     return out
 
 
@@ -486,13 +525,13 @@ def transport_cases():
                 mode.pop("hang_up")
                 self.close_connection = True    # read the request, then hang up unanswered
                 return
+            if self.path.endswith("/missing"):
+                return self.reply(400, [{"code": "io.vantiq.resource.not.found",
+                                         "message": "m"}])
             if self.path.startswith("http://"):
                 return self.reply(200, {"via": "proxy"})
             if self.path.endswith("/moved"):
                 return self.reply(302, None, [("Location", "/api/v1/resources/procedures/x")])
-            if self.path.endswith("/missing"):
-                return self.reply(400, [{"code": "io.vantiq.resource.not.found",
-                                         "message": "m"}])
             return self.reply(200, {"name": self.path.rsplit("/", 1)[-1]})
 
         def do_GET(self):
@@ -597,6 +636,14 @@ def transport_cases():
             s, b = Client(server="http://vantiq.invalid", token="t", timeout=5).raw("GET", "x")
             out.append(("a proxy set in the environment is used, as urllib used it",
                         s == 200 and b == {"via": "proxy"}))
+            s, b = Client(server="http://vantiq.invalid", token="t", timeout=5).raw(
+                "GET", "procedures/missing")
+            out.append(("through the proxy, an error status comes back with its body",
+                        s == 400 and b[0]["code"] == "io.vantiq.resource.not.found"))
+        with proxies(HTTP_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1,localhost"):
+            s, b = Client(server="http://vantiq.invalid", token="t", timeout=5).raw("GET", "x")
+            out.append(("a proxy that does not answer is status 0, with the reason",
+                        s == 0 and isinstance(b, str) and len(b) > 5))
     finally:
         server.shutdown()
         server.server_close()
