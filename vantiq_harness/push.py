@@ -27,10 +27,13 @@ variable named `it` collides with Groovy's implicit closure parameter and fails
 the class assembly with every vailErrors field clean. Only calling into the
 service proves it.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
 import urllib.parse
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .client import (Client, VantiqError, build_line, describe_connection, in_package,
                      is_not_found, namespace_line)
@@ -40,7 +43,8 @@ from .source import blank
 INDENT = "  "
 
 
-def collect(proc_dir, package, only=None):
+def collect(proc_dir: str, package: str,
+            only: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
     """Procedures from <proc_dir>/<Service>/<name>.vail.
 
     The filesystem layout is the manifest: name and serviceName come from the
@@ -69,7 +73,7 @@ def collect(proc_dir, package, only=None):
     return procs
 
 
-def signature_of(script):
+def signature_of(script: str) -> Optional[Tuple[str, List[str], bool]]:
     """(name, [param names], is_private) from a procedure body, or None.
 
     Matched against the BLANKED view. A parameter carries
@@ -105,7 +109,8 @@ def signature_of(script):
     return m.group(1), params, bool(re.search(r"\bPRIVATE\b", head))
 
 
-def interface_drift(client, procs, package):
+def interface_drift(client: Client, procs: List[Dict[str, Any]],
+                    package: str) -> List[Tuple[str, str, str, Any, Any]]:
     """Local parameter lists against what each service's interface declares.
 
     This is the trap, caught BEFORE the write instead of after. A changed
@@ -149,7 +154,8 @@ def interface_drift(client, procs, package):
     return drift
 
 
-def rebuild_interfaces(client, services):
+def rebuild_interfaces(client: Client,
+                       services: Iterable[str]) -> List[Tuple[str, int, int]]:
     """A procedure absent from its service interface fails to compile.
 
     Rebuilt from the procedures the service actually owns, so adding one is a
@@ -180,7 +186,8 @@ COMPILE_FAILURES = ("could not be compiled", "startup failed",
                     "compilation failed", "groovy.lang")
 
 
-def smoke(client, services):
+def smoke(client: Client, services: Iterable[str]
+          ) -> Tuple[List[Tuple[str, str]], int, List[Tuple[str, str]]]:
     """Call into each service. Only execution proves the class assembled.
 
     The GOAL is to force the service's Groovy class to assemble, because a
@@ -239,7 +246,9 @@ def smoke(client, services):
     return broken, tested, unverifiable
 
 
-def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None):
+def run(repo: str, package: str, proc_dir: Optional[str] = None,
+        only: Optional[Iterable[str]] = None, allow_drift: bool = False,
+        client: Optional[Client] = None) -> int:
     """The whole pipeline. Returns the exit status: 0 only when every gate passed.
 
     `client` is for tests; normally the VIA connection Claude Code uses in
@@ -328,9 +337,9 @@ def run(repo, package, proc_dir=None, only=None, allow_drift=False, client=None)
             failed += [(n, "could not be read back: %s" % str(exc)[:200])
                        for (_s, n) in written]
             written = {}
-    for (svc, name), status in sorted(written.items(), key=lambda kv: str(kv[0])):
-        if (svc, name) not in there:
-            failed.append((name, "written with status %s, and the row is not there"
+    for (owner, proc), status in sorted(written.items(), key=lambda kv: str(kv[0])):
+        if (owner, proc) not in there:
+            failed.append((proc, "written with status %s, and the row is not there"
                            % status))
     print("%spushed: %d/%d verified by read-back" % (INDENT, len(procs) - len(failed),
                                                      len(procs)))

@@ -19,8 +19,11 @@ Everything here is a MEASUREMENT with its method stated, not a projection with a
 confident number. A projection labelled as a measurement is how a credible demo
 produces an incredible figure.
 """
+from __future__ import annotations
+
 import json
 import time
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .client import Client, VantiqError
 
@@ -28,7 +31,8 @@ from .client import Client, VantiqError
 WARMUPS = 3
 
 
-def time_call(client, fqn, params=None, repeats=5):
+def time_call(client: Client, fqn: str, params: Optional[Dict[str, Any]] = None,
+              repeats: int = 5) -> Dict[str, Any]:
     """Median wall time and payload size, after real warm-up.
 
     The first calls of a run are cold start. One read model measured 923ms cold
@@ -64,7 +68,8 @@ def time_call(client, fqn, params=None, repeats=5):
     return {"ms": times[len(times) // 2], "bytes": size}
 
 
-def poll_cost(client, package, read_models, poll_seconds=4.0, nodes=1):
+def poll_cost(client: Client, package: str, read_models: Sequence[str],
+              poll_seconds: float = 4.0, nodes: int = 1) -> Dict[str, Any]:
     """One screen's poll cycle, and the day it implies.
 
     `nodes` exists because a scheduled procedure fires once per cluster node.
@@ -96,7 +101,7 @@ def poll_cost(client, package, read_models, poll_seconds=4.0, nodes=1):
     }
 
 
-def scheduled(client):
+def scheduled(client: Client) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
     """What runs whether or not anyone is present.
 
     Note the resource name: `scheduledevents`, not `system.scheduledevents`.
@@ -122,7 +127,7 @@ def scheduled(client):
     return out, None
 
 
-def scheduled_faults(row):
+def scheduled_faults(row: Dict[str, Any]) -> List[str]:
     """Everything wrong with one scheduledevents record, as a list of strings.
 
     Three separate entries from the pooled learnings, all on the same resource,
@@ -171,7 +176,7 @@ def scheduled_faults(row):
 SERVICE_SCHEDULE_MINIMUM_MS = 60000
 
 
-def service_schedule_faults(rows):
+def service_schedule_faults(rows: Optional[Iterable[Dict[str, Any]]]) -> List[Tuple[Any, str]]:
     """Service-Builder scheduled procedures have a 60,000ms grid. PS-15.
 
     A standalone `scheduledevents` resource does NOT share this constraint -
@@ -201,7 +206,8 @@ def service_schedule_faults(rows):
     return out
 
 
-def dead_schedules(client, events):
+def dead_schedules(client: Client, events: Optional[Iterable[Dict[str, Any]]]
+                   ) -> Tuple[List[Tuple[Any, Any]], Optional[str]]:
     """Scheduled events whose topic nothing subscribes to. PS-16.
 
     A scheduled event only publishes its `message` to its `topic`; it cannot
@@ -239,7 +245,9 @@ def dead_schedules(client, events):
     return out, None
 
 
-def report(repo, package, read_models, poll_seconds=4.0, nodes=1, client=None):
+def report(repo: Optional[str], package: str, read_models: Sequence[str],
+           poll_seconds: float = 4.0, nodes: int = 1,
+           client: Optional[Client] = None) -> Dict[str, Any]:
     """Print what the package costs while nobody is using it.
 
     The read models a screen polls (three warm-up calls, then the median of

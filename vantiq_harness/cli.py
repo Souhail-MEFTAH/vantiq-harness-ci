@@ -23,10 +23,13 @@ know it, and guessing wrong reports a clean sweep of nothing.
 `--json` prints one JSON document and nothing else, for CI and other tools; the
 exit status is the same as without it.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
 import sys
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Sequence, Tuple
 
 from . import MIN_PYTHON, __version__
 from .client import (Client, VantiqError, belongs, build_line, describe_connection,
@@ -38,14 +41,14 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(PKG)
 
 
-def discover_package(client):
+def discover_package(client: Client) -> Optional[str]:
     """The package prefix this namespace's own services share.
 
     Everything under io.vantiq.* is platform infrastructure and is excluded, or
     a namespace with one app looks like it has two.
     """
     names = [s.get("name", "") for s in client.select_all("services", props=["name"])]
-    pkgs = {}
+    pkgs: Dict[str, int] = {}
     for n in names:
         if not n or n.startswith("io.vantiq."):
             continue
@@ -58,7 +61,7 @@ def discover_package(client):
     return max(pkgs.items(), key=lambda kv: kv[1])[0]
 
 
-def _client(project, quiet=False):
+def _client(project: str, quiet: bool = False) -> Client:
     """A client on the VIA connection Claude Code uses in `project`, announced.
 
     It always says which connection, because writes land in whatever namespace
@@ -71,13 +74,14 @@ def _client(project, quiet=False):
     except VantiqError as exc:
         raise SystemExit(str(exc))
     if not quiet:
-        print(describe_connection(c.connection))
+        if c.connection:
+            print(describe_connection(c.connection))
         print(namespace_line(c))
         print(build_line(c))
     return c
 
 
-def _where(c):
+def _where(c: Client) -> Dict[str, Any]:
     """The connection, namespace and build, for a --json document."""
     try:
         ns = c.namespace()
@@ -93,16 +97,16 @@ def _where(c):
 JSON_SCHEMA = 1
 
 
-def _emit(doc):
+def _emit(doc: Dict[str, Any]) -> None:
     print(json.dumps(dict(doc, schema=JSON_SCHEMA), indent=2, sort_keys=True))
 
 
-def _finding(f, **where):
+def _finding(f: Any, **where: Any) -> Dict[str, Any]:
     return dict(where, rule=f.rule, note=f.note or None, message=f.message,
                 **({"line": f.line} if getattr(f, "line", None) else {}))
 
 
-def cmd_check(project, package=None, as_json=False):
+def cmd_check(project: str, package: Optional[str] = None, as_json: bool = False) -> int:
     """Lint the VAIL: the local src/procedures tree if there is one, otherwise
     what is deployed under the package. Returns 1 if anything is found, and 1
     if there was nothing to lint: "clean" about nothing is not clean.
@@ -115,20 +119,20 @@ def cmd_check(project, package=None, as_json=False):
     if not package:
         raise SystemExit("could not find an application package in this namespace")
     tree = os.path.join(project, "src", "procedures")
-    linted = []
+    linted: List[str] = []
     if os.path.isdir(tree):
         say("linting the source tree at src/procedures")
         source, what = "tree", ".vail file"
         res = check_tree(tree, linted=linted)
 
-        def label(key):
+        def label(key: str) -> str:
             return os.path.basename(key)
     else:
         say("no src/procedures; linting what is DEPLOYED in %s" % package)
         source, what = "deployed", "procedure"
         res = check_namespace(c, package, linted=linted)
 
-        def label(key):
+        def label(key: str) -> str:
             return key.split(".", 3)[-1]
     counts = collections.Counter(f.rule for fs in res.values() for f in fs)
     if as_json:
@@ -150,7 +154,7 @@ def cmd_check(project, package=None, as_json=False):
     return 1 if counts else 0
 
 
-def cmd_ui(project, house=False, as_json=False):
+def cmd_ui(project: str, house: bool = False, as_json: bool = False) -> int:
     """Lint the hosted console files under `project`: .html and .js over 4 KB,
     minified bundles skipped. `house` adds the house-style rules.
     """
@@ -163,7 +167,7 @@ def cmd_ui(project, house=False, as_json=False):
         fs = check_file(p, house_style=house)
         if fs:
             found.append((os.path.relpath(p, project), fs))
-    total = collections.Counter()
+    total: collections.Counter[str] = collections.Counter()
     for rel, fs in found:
         say("  %s" % rel)
         for f in fs:
@@ -178,7 +182,7 @@ def cmd_ui(project, house=False, as_json=False):
     return 1 if total else 0
 
 
-def console_files(project):
+def console_files(project: str) -> List[str]:
     """The .html and .js files `ui` lints: 4 KB or more, minified bundles skipped.
 
     A bundle is `*.min.js` or `*-min.js`. The test used to be `"min." in name`,
@@ -198,7 +202,7 @@ def console_files(project):
     return out
 
 
-def cmd_push(project, package, allow_drift=False):
+def cmd_push(project: str, package: str, allow_drift: bool = False) -> int:
     """Push src/procedures to the namespace through every gate in push.run.
 
     `--allow-drift` lets a push change a signature on a service that declares
@@ -209,7 +213,7 @@ def cmd_push(project, package, allow_drift=False):
     return push.run(project, package, allow_drift=allow_drift)
 
 
-def cmd_ops(project, package=None, *models):
+def cmd_ops(project: str, package: Optional[str] = None, *models: str) -> int:
     """What the named read models cost per day when a screen polls them.
 
     With none named, guesses from the package's `get*` procedures.
@@ -217,14 +221,17 @@ def cmd_ops(project, package=None, *models):
     from . import opscheck
     c = _client(project)
     package = package or discover_package(c)
-    models = list(models) or [m for m in _guess_read_models(c, package)]
-    if not models:
+    if not package:
+        # It went on with None, and the package filter raised a TypeError.
+        raise SystemExit("could not find an application package in this namespace")
+    names = list(models) or _guess_read_models(c, package)
+    if not names:
         raise SystemExit("name at least one read model, e.g. ApiGateway.getRunState")
-    cost = opscheck.report(project, package, models, client=c)
+    cost = opscheck.report(project, package, names, client=c)
     return 1 if cost["failed"] else 0
 
 
-def _guess_read_models(client, package):
+def _guess_read_models(client: Client, package: str) -> List[str]:
     """Procedures that look like a screen would poll them."""
     rows = client.select_all("procedures", where=in_package(package),
                              props=["name", "serviceName", "ars_createdBy"])
@@ -238,7 +245,7 @@ def _guess_read_models(client, package):
     return sorted(out)[:8]
 
 
-def cmd_health(project, package=None, as_json=False):
+def cmd_health(project: str, package: Optional[str] = None, as_json: bool = False) -> int:
     """Compile state of the package, at procedure AND service level.
 
     Returns 1 if anything will not compile. A clean result is not proof that
@@ -265,7 +272,7 @@ def cmd_health(project, package=None, as_json=False):
     return 0
 
 
-def cmd_selftest():
+def cmd_selftest() -> int:
     """Run every assertion the harness carries, in this process."""
     from . import selftest
     return selftest.main()
@@ -286,7 +293,7 @@ LEGACY_FILES = ("assetcheck.py", "client.py", "hooks.py", "lint.py", "opscheck.p
                 "mine_sessions.py", "README.md", "EXTRACT-LEARNINGS.md")
 
 
-def _force_remove(func, path, _exc):
+def _force_remove(func: Callable[[str], Any], path: str, _exc: Any) -> None:
     """shutil.rmtree's error handler: make the path and its parent writable, retry.
 
     copytree copies each directory's attributes, and on Windows a folder in a
@@ -304,7 +311,7 @@ def _force_remove(func, path, _exc):
     func(path)
 
 
-def _refuse_self_copy(dest):
+def _refuse_self_copy(dest: str) -> None:
     """Stop a copy into the harness's own directory, before anything is deleted.
 
     A copy first removes `<dest>/vantiq_harness`. With `dest` the directory the
@@ -318,7 +325,7 @@ def _refuse_self_copy(dest):
         raise SystemExit("refusing to copy the harness into itself (%s)" % dest)
 
 
-def _copy_harness(dest, clean_legacy=False):
+def _copy_harness(dest: str, clean_legacy: bool = False) -> Tuple[int, int]:
     """Copy the shipped harness into `dest`. Returns (files copied, files removed).
 
     `clean_legacy` removes what an older flat-layout copy left in `dest`. Only
@@ -412,7 +419,7 @@ Verify by read-back and by execution, never by a status code.
 """
 
 
-def _behaviour_count():
+def _behaviour_count() -> Optional[int]:
     """How many behaviours NOTES.md actually records, so the text cannot drift."""
     notes = os.path.join(ROOT, "NOTES.md")
     if not os.path.exists(notes):
@@ -427,7 +434,7 @@ def _behaviour_count():
     return int(cells[-1]) if cells else None
 
 
-def cmd_init(project, no_hooks=False):
+def cmd_init(project: str, no_hooks: bool = False) -> int:
     """Set a project up so Claude knows the harness exists. Start here.
 
     `install` copies the files; that is necessary and not sufficient. A harness
@@ -487,7 +494,7 @@ def cmd_init(project, no_hooks=False):
     return 0
 
 
-def _install_hooks(project, remove=False):
+def _install_hooks(project: str, remove: bool = False) -> bool:
     """Install or remove the Claude Code hooks; report, never crash init over them."""
     from . import hooks
     try:
@@ -505,7 +512,7 @@ def _install_hooks(project, remove=False):
     return True
 
 
-def cmd_hooks(project, state="on"):
+def cmd_hooks(project: str, state: str = "on") -> int:
     """The hooks on their own: `on` installs or refreshes them, `off` removes them.
 
     Only this harness's entries are touched; anything else in the settings file,
@@ -520,7 +527,7 @@ def cmd_hooks(project, state="on"):
     return 0 if (ok or state == "off") else 1
 
 
-def cmd_asset(path, as_json=False):
+def cmd_asset(path: str, as_json: bool = False) -> int:
     """Lint a reusable asset - an assembly - in export form, before publishing.
 
     This is the install-time half. `check` asks whether the VAIL compiles;
@@ -568,7 +575,7 @@ def cmd_asset(path, as_json=False):
     return 1 if counts else 0
 
 
-def cmd_install(project):
+def cmd_install(project: str) -> int:
     """Copy the harness into <project>/tools/vharness, replacing any older copy."""
     dest = os.path.join(project, "tools", "vharness")
     # Re-running init from the project's own vendored copy would copy each file
@@ -585,7 +592,7 @@ def cmd_install(project):
     return 0
 
 
-def cmd_package(dest):
+def cmd_package(dest: str) -> int:
     """A standalone copy for someone without git: the shipped files and the README.
 
     The maintainer tools stay behind. `notes_index.py` rebuilds NOTES.md and
@@ -608,14 +615,14 @@ def cmd_package(dest):
     return 0
 
 
-def cmd_hook(mode=""):
+def cmd_hook(mode: str = "") -> int:
     """Entry point for the installed Claude Code hooks. Reads hook JSON on stdin."""
     from . import hooks
     return hooks.main(["hook", mode])
 
 
 class _WrongArguments(Exception):
-    def __init__(self, parser, message):
+    def __init__(self, parser: argparse.ArgumentParser, message: str) -> None:
         Exception.__init__(self, message)
         self.parser = parser
 
@@ -623,11 +630,13 @@ class _WrongArguments(Exception):
 class _Parser(argparse.ArgumentParser):
     """argparse, reporting a mistake to main() instead of exiting the process."""
 
-    def error(self, message):
+    commands: Dict[str, argparse.ArgumentParser]     # each command's own parser
+
+    def error(self, message: str) -> NoReturn:
         raise _WrongArguments(self, message)
 
 
-def parser():
+def parser() -> _Parser:
     """Every command, its arguments, and its one-line help.
 
     One parser per command, so `vq.py <command> -h` works and an unknown flag
@@ -644,16 +653,17 @@ def parser():
 
     p.commands = {}
 
-    def command(name, fn, help_text):
+    def command(name: str, fn: Callable[..., Any],
+                help_text: str) -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=help_text, description=help_text)
         c.set_defaults(fn=fn)
         p.commands[name] = c
         return c
 
-    def project(c):
+    def project(c: argparse.ArgumentParser) -> None:
         c.add_argument("project", help="the folder you run Claude Code in")
 
-    def as_json(c):
+    def as_json(c: argparse.ArgumentParser) -> None:
         c.add_argument("--json", dest="as_json", action="store_true",
                        help="print one JSON document and nothing else")
 
@@ -711,7 +721,7 @@ def parser():
     return p
 
 
-def _printable_output():
+def _printable_output() -> None:
     """Printing never crashes on a character the output cannot encode.
 
     Piped on Windows, Python writes cp1252, and `vq.py health | ...` crashed
@@ -720,13 +730,16 @@ def _printable_output():
     as `\\u2713` escapes instead.
     """
     for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue    # not a text stream that can be reconfigured: leave it
         try:
-            stream.reconfigure(errors="backslashreplace")
-        except (AttributeError, ValueError):
-            pass        # not a text stream that can be reconfigured: leave it
+            reconfigure(errors="backslashreplace")
+        except ValueError:
+            pass
 
 
-def main(argv):
+def main(argv: Sequence[str]) -> int:
     """Run one command. Returns the process exit status."""
     _printable_output()
     if not argv or argv[0] in ("help",):
@@ -739,14 +752,14 @@ def main(argv):
         args, extra = p.parse_known_args(argv)
         if extra:
             # Reported against the command, with its usage, not the top level.
-            raise _WrongArguments(p.commands.get(getattr(args, "command", None), p),
+            raise _WrongArguments(p.commands.get(getattr(args, "command", None) or "", p),
                                   "unrecognized arguments: %s" % " ".join(extra))
     except _WrongArguments as exc:
         print("wrong arguments for %s: %s\n" % (exc.parser.prog, exc))
         print(exc.parser.format_usage())
         return 2
     except SystemExit as exc:           # -h and --version
-        return exc.code or 0
+        return exc.code if isinstance(exc.code, int) else 0
     if not getattr(args, "fn", None):
         p.print_help()
         return 2

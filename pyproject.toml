@@ -21,11 +21,11 @@ extend-exclude = ["learnings"]
 select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
-# The client and the hooks are typed: they are the interface the other modules
-# and the maintainer tools build on, and what runs inside every Claude Code
-# session. They are checked against the oldest supported version, 3.10.
+# The package is typed - the self-test aside - and checked against the oldest
+# supported version, 3.10. Typing the client and the hooks found three defects.
 python_version = "3.10"
-files = ["vantiq_harness/client.py", "vantiq_harness/hooks.py"]
+files = ["vantiq_harness"]
+exclude = ["vantiq_harness/selftest/"]
 follow_imports = "silent"
 disallow_untyped_defs = true
 check_untyped_defs = true

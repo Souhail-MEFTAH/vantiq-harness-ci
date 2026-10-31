@@ -12,14 +12,17 @@ project behind the pooled learnings. The expensive ones all share a shape: the
 console renders something plausible while being wrong, so the failure reads as
 "the demo has no data" or "the click did nothing" rather than as an error.
 """
+from __future__ import annotations
+
 import re
+from typing import List
 
 from .credentials import TOKEN_SHAPE
 from .lint import Finding
 from .source import line_of, line_text
 
 
-def rule_hardcoded_endpoint(text):
+def rule_hardcoded_endpoint(text: str) -> List[Finding]:
     """A console pointed at the namespace it was imported FROM.
 
     DF-03 (Defense 13.3): the UI document carried a config block naming an absolute host
@@ -52,7 +55,7 @@ def rule_hardcoded_endpoint(text):
     return out
 
 
-def rule_source_carries_token(text):
+def rule_source_carries_token(text: str) -> List[Finding]:
     """A token-shaped string in the SOURCE page.
 
     Baking a credential at publish time is a deliberate, documented choice. A
@@ -65,7 +68,7 @@ def rule_source_carries_token(text):
             for m in TOKEN_SHAPE.finditer(text)]
 
 
-def rule_swallowed_refusal(text):
+def rule_swallowed_refusal(text: str) -> List[Finding]:
     """A fetch whose non-ok response is never surfaced.
 
     DF-09 (Defense 13.9): access control refused every approve, deny and delegate click.
@@ -87,7 +90,7 @@ def rule_swallowed_refusal(text):
     return out
 
 
-def rule_grid_min_width(text):
+def rule_grid_min_width(text: str) -> List[Finding]:
     """A grid whose implicit column sizes to its widest min-content.
 
     DF-19 (Defense 13.19): `#app` was a grid with no declared column, and every child
@@ -97,7 +100,7 @@ def rule_grid_min_width(text):
 
     The fix is `minmax(0, 1fr)` on the column, or `min-width: 0` on the children.
     """
-    out = []
+    out: List[Finding] = []
     has_grid = re.search(r"display\s*:\s*grid", text)
     if not has_grid:
         return out
@@ -114,7 +117,7 @@ def rule_grid_min_width(text):
     return out
 
 
-def rule_topic_subscription(text):
+def rule_topic_subscription(text: str) -> List[Finding]:
     """A browser subscribed to a TOPIC does not receive what VAIL publishes to it.
 
     Found separately by two contributors on two different projects, four days
@@ -160,7 +163,7 @@ def rule_topic_subscription(text):
     return out
 
 
-def rule_external_reference(text):
+def rule_external_reference(text: str) -> List[Finding]:
     """A relative asset reference in a document-store page.
 
     Each document is served from its own URL, so ./styles.css resolves to
@@ -177,7 +180,7 @@ def rule_external_reference(text):
     return out
 
 
-def rule_mojibake(text):
+def rule_mojibake(text: str) -> List[Finding]:
     """UTF-8 read back as CP1252, reaching the screen.
 
     A platform-and-encoding fact, not a preference: the mangled bytes are
@@ -193,7 +196,7 @@ def rule_mojibake(text):
 
 
 
-def rule_em_dash(text):
+def rule_em_dash(text: str) -> List[Finding]:
     """HOUSE STYLE, not a platform behaviour.
 
     One team here forbids em-dashes in customer-facing text. That is a writing
@@ -217,7 +220,7 @@ RULES = [rule_hardcoded_endpoint, rule_source_carries_token, rule_swallowed_refu
 HOUSE_RULES = [rule_em_dash]
 
 
-def check_page(text, house_style=False):
+def check_page(text: str, house_style: bool = False) -> List[Finding]:
     """Every console rule against one page's text; `house_style` adds the
     house rules. Returns [Finding].
     """
@@ -227,7 +230,7 @@ def check_page(text, house_style=False):
     return out
 
 
-def check_file(path, house_style=False):
+def check_file(path: str, house_style: bool = False) -> List[Finding]:
     """check_page on a file, read as UTF-8 with undecodable bytes replaced."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         return check_page(fh.read(), house_style)

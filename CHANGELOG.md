@@ -38,8 +38,7 @@ distribution.
   package with no procedures was reported "clean".
 - `VQ_HOOKS_LOG=<file>`: a line per hook run - the tool, what the hook
   answered, and the shape of its input, never a value.
-- Type hints on `client.py` and `hooks.py`, the modules everything else and
-  every Claude Code session build on, checked by mypy in CI.
+- Type hints on the whole package, the self-test aside, checked by mypy in CI.
 - `push` marks each compile error as new, changed by the push, or already there
   before it, and names those it fixed. One broken procedure anywhere in the
   package failed every push, with no way to tell it from one the push made.
@@ -116,6 +115,9 @@ distribution.
   in the same tick took the same name, the second replaced the first, and a
   write dropped out of Stop's check. A count within the process now keeps them
   apart. CI found it, on Windows with Python 3.10.
+- `vq.py ops` on a namespace with no application package went on with none,
+  and crashed with a TypeError; it now says so, as `check` and `health` do.
+  Found by type-checking `cli.py`.
 - Found by type-checking, and each now refused with a clear message: `init`
   crashed when `.claude/settings.local.json` held valid JSON that was not an
   object; a client given a token without its server failed later, on

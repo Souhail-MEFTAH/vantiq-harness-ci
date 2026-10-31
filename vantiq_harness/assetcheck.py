@@ -22,9 +22,12 @@ Rules citing `AR-S*` are the team's standard where it exists because of one of
 those two, and the id points at the section of ASSET_STANDARDS.md that records
 the evidence.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .lint import GENERATED as GENERATED_BANNER
 from .lint import Finding
@@ -71,7 +74,7 @@ TEST_TAG = "#test"
 TEST_EXEMPT = ("readme-visible", "healthcheck")
 
 
-def _tags(proj):
+def _tags(proj: Dict[str, Any]) -> Set[str]:
     """Lowercased tags, from either spelling the standards use.
 
     ASSET_STANDARDS 3.2 writes `tags` as a newline-separated `#tag` string;
@@ -87,14 +90,14 @@ def _tags(proj):
     return set(i.strip().lower() for i in items if i and i.strip())
 
 
-def _ref(entry):
+def _ref(entry: Any) -> str:
     """A resources/visibleResources entry's reference, in either spelling."""
     if isinstance(entry, dict):
         return entry.get("resourceReference") or entry.get("resourceId") or ""
     return entry if isinstance(entry, str) else ""
 
 
-def _kind(ref):
+def _kind(ref: str) -> str:
     """`/types/com.acme.Thing` -> `types`. Leading segment, lowercased.
 
     The `system.` prefix is dropped, because both spellings appear in the same
@@ -110,7 +113,7 @@ def _kind(ref):
     return re.sub(r"^system\.", "", parts[0].lower())
 
 
-def find_project(folder):
+def find_project(folder: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     """The assembly definition in an export tree: projects/<name>.json.
 
     Returns (path, dict) or (None, None). An export can legitimately have no
@@ -135,7 +138,7 @@ def find_project(folder):
     return None, None
 
 
-def on_disk_procedures(folder):
+def on_disk_procedures(folder: str) -> Dict[str, str]:
     """{fqn: relative path} for every hand-written procedure in the export.
 
     The export writes a service procedure as `<Service>_<proc>.vail` under the
@@ -166,7 +169,7 @@ def on_disk_procedures(folder):
     return out
 
 
-def service_interfaces(folder):
+def service_interfaces(folder: str) -> Dict[str, List[str]]:
     """{service fqn: [operation name]} from the exported service definitions."""
     out = {}
     root = os.path.join(folder, "services")
@@ -190,7 +193,7 @@ def service_interfaces(folder):
 # ---------------------------------------------------------------- rules -----
 
 
-def rule_imported_project(proj, ctx):
+def rule_imported_project(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """`ars_properties.importedProject` has to be sent back on every update.
 
     AR-F18: opening the project in the IDE adds generated `<Service>.js`
@@ -211,7 +214,7 @@ def rule_imported_project(proj, ctx):
                     "ars_properties: %s" % json.dumps(props)[:90], note="AR-F18")]
 
 
-def rule_accel_version(proj, ctx):
+def rule_accel_version(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """One version, in two places, and they have to agree.
 
     ASSET_STANDARDS 3 and 8: semver in `ars_properties.accelVersion`, and
@@ -245,7 +248,7 @@ def rule_accel_version(proj, ctx):
     return out
 
 
-def rule_mcpserver_in_assembly(proj, ctx):
+def rule_mcpserver_in_assembly(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """An assembly containing an MCP server cannot be installed. At all.
 
     AR-B3, verified both ways on 1.45.0-SNAPSHOT: with a `system.mcpservers`
@@ -276,7 +279,7 @@ def rule_mcpserver_in_assembly(proj, ctx):
     return out
 
 
-def rule_visible_kind(proj, ctx):
+def rule_visible_kind(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """Only some resource types can be visible; the rest arrive hidden anyway.
 
     AR-F16, verified on a real install: services and documents listed in
@@ -299,7 +302,7 @@ def rule_visible_kind(proj, ctx):
     return out
 
 
-def rule_readme_visible(proj, ctx):
+def rule_readme_visible(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """The README is the only thing a consumer reads before installing.
 
     ASSET_STANDARDS 3.4. A README that is not in `visibleResources` installs
@@ -318,7 +321,7 @@ def rule_readme_visible(proj, ctx):
                     note="AR-S03")]
 
 
-def rule_healthcheck(proj, ctx):
+def rule_healthcheck(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """`healthCheck()` is the only thing that can report configuration.
 
     ASSET_STANDARDS 3.3, and it is load-bearing because of two verified
@@ -356,7 +359,7 @@ def rule_healthcheck(proj, ctx):
         note="AR-S03")]
 
 
-def rule_procedure_listed(proj, ctx):
+def rule_procedure_listed(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """Every procedure needs its own `resources` entry, not just its service.
 
     ASSET_STANDARDS 3.5. Listing the service alone installs the service with
@@ -383,7 +386,7 @@ def rule_procedure_listed(proj, ctx):
     return out
 
 
-def rule_generated_listed(proj, ctx):
+def rule_generated_listed(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """Install regenerates these, so shipping one ships a stale copy.
 
     AR-A04 and the RAG asset's R6: install regenerates `<Agent>.PartitionedState`, the
@@ -425,7 +428,7 @@ def rule_generated_listed(proj, ctx):
     return out
 
 
-def rule_config_property_shape(proj, ctx):
+def rule_config_property_shape(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """A configuration property the consumer cannot answer is a failed install.
 
     ASSET_STANDARDS 3.6: camelCase, a description, and either `required: true`
@@ -460,7 +463,7 @@ def rule_config_property_shape(proj, ctx):
     return out
 
 
-def rule_mapping_without_property(proj, ctx):
+def rule_mapping_without_property(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """A mapping whose property does not exist can never be configured.
 
     The mapping is what carries a consumer's answer to the resource that reads
@@ -480,7 +483,7 @@ def rule_mapping_without_property(proj, ctx):
     return out
 
 
-def rule_secret_to_source(proj, ctx):
+def rule_secret_to_source(proj: Dict[str, Any], ctx: Dict[str, Any]) -> List[Finding]:
     """A Secret mapped straight at a source credential does not work.
 
     AR-N1 and AR-N2, verified through a real install: the overlay stores the
@@ -496,7 +499,8 @@ def rule_secret_to_source(proj, ctx):
         return []
     out = []
     for key, targets in sorted((proj.get("configurationMappings") or {}).items()):
-        spec = props.get(key) if isinstance(props.get(key), dict) else {}
+        found = props.get(key)
+        spec = found if isinstance(found, dict) else {}
         if str(spec.get("type", "")).lower() != "secret":
             continue
         for target in (targets if isinstance(targets, list) else [targets]):
@@ -521,7 +525,7 @@ RULES = [rule_imported_project, rule_accel_version, rule_mcpserver_in_assembly,
          rule_secret_to_source]
 
 
-def check_project(proj, ctx=None):
+def check_project(proj: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> List[Finding]:
     """Every rule against one assembly definition. Returns [Finding].
 
     An assembly tagged `#test` keeps every install-integrity rule and loses
@@ -531,13 +535,13 @@ def check_project(proj, ctx=None):
     ctx.setdefault("procedures", {})
     ctx.setdefault("interfaces", {})
     exempt = TEST_EXEMPT if TEST_TAG in _tags(proj) else ()
-    out = []
+    out: List[Finding] = []
     for rule in RULES:
         out.extend(f for f in rule(proj, ctx) if f.rule not in exempt)
     return out
 
 
-def check_asset(folder):
+def check_asset(folder: str) -> Tuple[Optional[str], List[Finding]]:
     """One exported asset folder. Returns (project path, [Finding]).
 
     A folder with no project definition returns no findings: there is nothing
@@ -555,7 +559,7 @@ def check_asset(folder):
     return path, check_project(proj, ctx)
 
 
-def check_workspace(root):
+def check_workspace(root: str) -> Dict[str, List[Finding]]:
     """Every asset folder directly under root. Returns {folder: [Finding]}."""
     out = {}
     for name in sorted(os.listdir(root)):

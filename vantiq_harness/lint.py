@@ -11,10 +11,16 @@ it is inconvenient.
 Rules run against a position-preserving view with strings and comments blanked
 (see source.blank), so a rule never matches its own example in a comment.
 """
+from __future__ import annotations
+
 import os
 import re
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from .source import blank, line_of, line_text
+
+if TYPE_CHECKING:
+    from .client import Client
 
 # --- the signature form, in every declaration style seen in the wild ---------
 #
@@ -40,20 +46,24 @@ class Finding(object):
     """One problem a rule found: the rule, the line, the message, the offending
     source line, and the NOTES.md id of the learning that earned the rule.
     """
-    def __init__(self, rule, line, message, snippet="", note=None):
+    def __init__(self, rule: str, line: int, message: str, snippet: str = "",
+                 note: Optional[str] = None) -> None:
         self.rule, self.line, self.message, self.snippet = rule, line, message, snippet
         # Which NOTES.md id earned this rule, e.g. SC-A06. A guard whose
         # reason is not written down gets deleted the first time it is
         # inconvenient, and every one of these was paid for once already.
         self.note = note
+        # Set on a moved-binding finding: the path that, published
+        # to in the same tree, shows its author already knows.
+        self.satisfied_by_publish: Optional[str] = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return "%s:%d %s" % (self.rule, self.line, self.message)
 
 
 # ---------------------------------------------------------------- rules -----
 
-def rule_indented_return(text, code, ctx):
+def rule_indented_return(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A `return` inside a block does not exit the procedure.
 
     VAIL falls through it and the LAST top-level return is what the caller gets.
@@ -85,7 +95,7 @@ def rule_indented_return(text, code, ctx):
     return out
 
 
-def _block_stack(code, offset):
+def _block_stack(code: str, offset: int) -> List[Any]:
     """The chain of block openers enclosing `offset`, outermost first.
 
     Each frame is "if", "else", "for", "while", "closure" or "object". Closures
@@ -109,7 +119,7 @@ def _block_stack(code, offset):
     return stack
 
 
-def rule_groovy_it(text, code, ctx):
+def rule_groovy_it(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A variable named `it` breaks the whole service, silently.
 
     A service is assembled into one Groovy class and `it` is Groovy's implicit
@@ -175,7 +185,7 @@ RESERVED_PARAM = ("map",)
 # the first time anyone ran this.
 
 
-def rule_reserved_var(text, code, ctx):
+def rule_reserved_var(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A variable OR PARAMETER named after a statement keyword breaks the parser.
 
     `var update = {...}` fails on the NEXT reference with "')' encountered when
@@ -207,7 +217,7 @@ def rule_reserved_var(text, code, ctx):
     return out
 
 
-def _param_span(code):
+def _param_span(code: str) -> Optional[Tuple[int, int]]:
     """(start, end) offsets of the parameter list in the PROCEDURE declaration.
 
     `start` is the open paren, `end` its match. Returns None when there is no
@@ -229,7 +239,7 @@ def _param_span(code):
     return None
 
 
-def _params(code):
+def _params(code: str) -> Iterator[Any]:
     """Yield (name, offset) for each declared parameter.
 
     Offsets are into the blanked view, which is offset-identical to the source,
@@ -247,7 +257,7 @@ def _params(code):
         pos += len(part) + 1
 
 
-def rule_while_loop(text, code, ctx):
+def rule_while_loop(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """VAIL has no `while`. FOR is the only loop.
 
     The parser reads the `{` as an object literal and reports "'var' encountered
@@ -263,7 +273,7 @@ def rule_while_loop(text, code, ctx):
     return out
 
 
-def rule_sort_closure(text, code, ctx):
+def rule_sort_closure(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """`sort()` takes a field NAME, not a closure.
 
     `list.sort(entry -> entry.expiryDate)` fails at parse time with
@@ -279,7 +289,7 @@ def rule_sort_closure(text, code, ctx):
     return out
 
 
-def rule_map_keys(text, code, ctx):
+def rule_map_keys(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A VAIL map is a Groovy LinkedHashMap: `keySet()`, not `keys()`.
 
     Compiles clean, pushes clean, throws MissingMethodException at call time. A
@@ -295,7 +305,7 @@ def rule_map_keys(text, code, ctx):
     return out
 
 
-def rule_date_call(text, code, ctx):
+def rule_date_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """`date(...)` compiles, pushes, reports no vailErrors, and returns a String.
 
     The parser is `toDate(...)`. The wrong one surfaces much later as
@@ -334,7 +344,7 @@ def rule_date_call(text, code, ctx):
     return out
 
 
-def rule_delete_without_where(text, code, ctx):
+def rule_delete_without_where(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """DELETE without a WHERE clause is a parse error.
 
     The delete-all idiom is an always-true predicate:
@@ -349,7 +359,7 @@ def rule_delete_without_where(text, code, ctx):
     return out
 
 
-def _in_property_position(text, start):
+def _in_property_position(text: str, start: int) -> bool:
     """True when the token at `start` is a KEY, not a value or a path segment.
 
     A key is preceded, ignoring whitespace and comments, by `{` or `,`. Two
@@ -373,7 +383,7 @@ def _in_property_position(text, start):
     return False
 
 
-def _scan_keys(text):
+def _scan_keys(text: str) -> Iterator[Any]:
     """Yield (path, offset, key) for every object key, quoted or bare.
 
     This rule cannot use the blanked view: the keys that actually bit us were
@@ -445,7 +455,7 @@ def _scan_keys(text):
         i += 1
 
 
-def rule_duplicate_key(text, code, ctx):
+def rule_duplicate_key(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A repeated key in an object literal: the LAST one silently wins.
 
     A per-item table was remapped many-to-one and ended up with `ITM-02` written
@@ -454,7 +464,8 @@ def rule_duplicate_key(text, code, ctx):
     keyed table is the wrong shape for a many-to-one remap, and the failure is
     invisible because it still parses.
     """
-    seen, dupes = {}, {}
+    seen: Dict[Tuple[Any, str], int] = {}
+    dupes: Dict[Tuple[Any, str], List[int]] = {}
     for path, offset, key in _scan_keys(text):
         ident = (path, key)
         if ident in seen:
@@ -472,7 +483,7 @@ def rule_duplicate_key(text, code, ctx):
     return out
 
 
-def rule_unquoted_key(text, code, ctx):
+def rule_unquoted_key(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A key containing a hyphen must be quoted, or the procedure stops compiling.
 
     Object keys are emitted bare and VAIL accepts that only for identifiers.
@@ -490,7 +501,7 @@ def rule_unquoted_key(text, code, ctx):
     return out
 
 
-def rule_mojibake(text, code, ctx):
+def rule_mojibake(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """UTF-8 bytes read back as CP1252 and stored inside the string literals.
 
     An em-dash is U+2014, E2 80 94 in UTF-8. Read as CP1252 that is a-circumflex,
@@ -510,7 +521,7 @@ def rule_mojibake(text, code, ctx):
     return out
 
 
-def rule_declared_name(text, code, ctx):
+def rule_declared_name(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """The declared name must match the path the file sits at.
 
     push derives name and serviceName from the filesystem layout, so a
@@ -538,7 +549,7 @@ def rule_declared_name(text, code, ctx):
                     % (m.group(1), " or ".join("`%s`" % w for w in wanted)))]
 
 
-def rule_package(text, code, ctx):
+def rule_package(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A missing package line writes the procedure outside its namespace.
 
     Skipped for rule text, where the opposite is true and `rule_topic_package`
@@ -569,7 +580,7 @@ def rule_package(text, code, ctx):
 # the whole corpus, and they are marked as such.
 # ---------------------------------------------------------------------------
 
-def _is_rule(code):
+def _is_rule(code: str) -> bool:
     """True when this is RULE text rather than a procedure.
 
     Rules and procedures are different resources with opposite package rules,
@@ -592,7 +603,7 @@ _TOPIC_LITERAL = re.compile(r"\"(/[\w./-]+)\"")
 RESOURCE_EVENTS = ("sources", "services", "types")
 
 
-def names_path(text, path):
+def names_path(text: str, path: str) -> bool:
     """True when `text` names exactly the topic `path`, not a longer one.
 
     A substring test let `/p/retryDelivery` count as naming `/p/retry`, which
@@ -603,7 +614,7 @@ def names_path(text, path):
     return re.search(re.escape(path) + r"(?![\w/-]|\.\w)", text) is not None
 
 
-def rule_topic_package(text, code, ctx):
+def rule_topic_package(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A `package` line in a topic-triggered RULE moves the event binding.
 
     Two entries, two different inputs, and both are right:
@@ -685,7 +696,7 @@ def rule_topic_package(text, code, ctx):
     return out
 
 
-def rule_unimported_topic(text, code, ctx):
+def rule_unimported_topic(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """An unqualified topic path in packaged VAIL is prefixed with the package.
 
     NR-18, cost hours. A publisher in `package com.demo.missile` and a rule in
@@ -748,7 +759,7 @@ def rule_unimported_topic(text, code, ctx):
 SYSTEM_SERVICES = ("Notification",)
 
 
-def rule_unimported_system_service(text, code, ctx):
+def rule_unimported_system_service(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """An unqualified system service inside a packaged file resolves into it.
 
     NR-17, cost hours, and the worst kind of failure this platform has: a rule
@@ -781,7 +792,7 @@ def rule_unimported_system_service(text, code, ctx):
     return out
 
 
-def rule_bare_array_type(text, code, ctx):
+def rule_bare_array_type(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A parameter declared as bare `Array` is resolved as a missing custom type.
 
     NR-07. The compile error names a type that was never written and says
@@ -842,7 +853,7 @@ def rule_bare_array_type(text, code, ctx):
 DECL_SUFFIX = ("HIDDEN", "WITH")
 
 
-def rule_missing_return_colon(text, code, ctx):
+def rule_missing_return_colon(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A return type needs a leading colon: `(params): Type`, not `(params) Type`.
 
     NC-01. The form without the colon is what the platform's own bundled
@@ -873,7 +884,7 @@ def rule_missing_return_colon(text, code, ctx):
         line_text(text, end), note="NC-01")]
 
 
-def rule_end_terminator(text, code, ctx):
+def rule_end_terminator(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A procedure body does not take a trailing `END`.
 
     NC-01, from the same session. `END` is in the platform's bundled
@@ -888,7 +899,7 @@ def rule_end_terminator(text, code, ctx):
             for m in re.finditer(r"^[ \t]*END[ \t]*$", code, re.M)]
 
 
-def rule_public_modifier(text, code, ctx):
+def rule_public_modifier(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """`PUBLIC` is not a visibility modifier and breaks the parser.
 
     NC-02, isolated cleanly: `PROCEDURE AlertService.pingTest(): String` was
@@ -913,7 +924,7 @@ def rule_public_modifier(text, code, ctx):
                                  code, re.M | re.I)]
 
 
-def rule_insert_object_literal(text, code, ctx):
+def rule_insert_object_literal(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """`INSERT {...} INTO Type` does not parse; the form is `INSERT Type(...)`.
 
     NC-07. The object-literal shape is the one everybody reaches for and it
@@ -935,7 +946,7 @@ def rule_insert_object_literal(text, code, ctx):
             for m in re.finditer(r"\bINSERT\s*\{", code, re.I)]
 
 
-def rule_when_alias(text, code, ctx):
+def rule_when_alias(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A rule's WHEN clause must bind its payload with `AS <name>`.
 
     NC-05. The trigger payload is NOT implicitly called `event`, including for
@@ -972,7 +983,7 @@ def rule_when_alias(text, code, ctx):
     return out
 
 
-def rule_modifier_on_standalone(text, code, ctx):
+def rule_modifier_on_standalone(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """Procedure modifiers are only accepted on SERVICE procedures.
 
     NR-08. Copying a service procedure out to a standalone scratch procedure to
@@ -1013,7 +1024,7 @@ INSTANT_TRAPS = ("getMillis", "toMillis", "toLong",
                  "minusDays", "plusDays")
 
 
-def rule_instant_method(text, code, ctx):
+def rule_instant_method(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A VAIL DateTime is a `java.time.Instant`, so most date methods throw.
 
     NR-09 and PS-04, independently. These compile, push clean, and throw at
@@ -1066,7 +1077,7 @@ MISSING_BUILTINS = {
 }
 
 
-def rule_missing_builtin(text, code, ctx):
+def rule_missing_builtin(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A call to a builtin that does not exist is silently package-qualified.
 
     PS-04 and DM-05. `dateDiff(...)` resolves to `<pkg>.dateDiff(...)` - a
@@ -1124,7 +1135,7 @@ def rule_missing_builtin(text, code, ctx):
 # compiles and one does not - add the rule WITH that reproduction.
 
 
-def rule_exception_placeholder(text, code, ctx):
+def rule_exception_placeholder(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """`exception()` messages are Java MessageFormat: `{0}`, never `{}`.
 
     DM-04. The refusal path fires correctly and the caller gets "can't parse
@@ -1180,7 +1191,7 @@ def rule_exception_placeholder(text, code, ctx):
 # procedure death. Confirm the instance before depending on either.
 
 
-def rule_where_method_call(text, code, ctx):
+def rule_where_method_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A method call inside a WHERE clause binds as a procedure reference.
 
     NR-12, cost hours. Identifiers in a WHERE qualification are resolved against
@@ -1226,7 +1237,7 @@ def rule_where_method_call(text, code, ctx):
     return out
 
 
-def rule_dollar_operator_collapse(text, code, ctx):
+def rule_dollar_operator_collapse(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """Two `$` operator keys in one object literal collapse to the last key.
 
     NR-22, cost hours. A date-range filter written the obvious way:
@@ -1244,7 +1255,7 @@ def rule_dollar_operator_collapse(text, code, ctx):
     Reuses the sibling-aware key scanner, so `$and` and `$or` at DIFFERENT
     nesting depths - the correct form above - stay quiet.
     """
-    siblings = {}
+    siblings: Dict[Any, List[Tuple[int, str]]] = {}
     for path, offset, key in _scan_keys(text):
         if key.startswith("$"):
             siblings.setdefault(path, []).append((offset, key))
@@ -1263,7 +1274,7 @@ def rule_dollar_operator_collapse(text, code, ctx):
     return out
 
 
-def rule_dynamic_source(text, code, ctx):
+def rule_dynamic_source(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """The source name in `SELECT ... FROM SOURCE` is a compile-time literal.
 
     DM-01, settled by a deliberate probe rather than guessed. A procedure
@@ -1325,7 +1336,7 @@ SYSTEM_VERB = re.compile(
     r"\b(?i:FROM|INTO|UPSERT|INSERT|UPDATE|DELETE)\s+(%s)\b" % "|".join(SYSTEM_ONLY))
 
 
-def rule_unqualified_system_resource(text, code, ctx):
+def rule_unqualified_system_resource(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """An unqualified system resource compiles, then fails when it runs.
 
     AR-F8. Only fires in a file with a `package` line, because the trap IS the
@@ -1346,7 +1357,7 @@ def rule_unqualified_system_resource(text, code, ctx):
     return out
 
 
-def rule_mcpserver_null(text, code, ctx):
+def rule_mcpserver_null(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """A null field in an MCP server definition breaks the whole namespace.
 
     AR-B5, both halves verified on 1.45: a null inside `ars_properties` (for
@@ -1408,7 +1419,7 @@ RULES = [rule_package, rule_declared_name,
 ASYNC_SERVICES = ("Hash",)
 
 
-def cross_file(files):
+def cross_file(files: Dict[str, str]) -> List[Tuple[str, Finding]]:
     """Checks that need the whole tree rather than one file.
 
     Two of them, and both are real errors the platform reports late:
@@ -1420,13 +1431,14 @@ def cross_file(files):
       * a method chained onto a procedure invocation, which needs to know which
         names ARE procedures - see `_chained_calls`.
     """
-    private, known = {}, set()
+    private: Dict[str, Set[str]] = {}
+    known: Set[str] = set()
     # Keyed by the service the DECLARATION names, not by the folder. The
     # exporter writes `procedures/<package path>/<Service>_<proc>.vail`, where
     # the folder is the package and the service is in the file name, so the
     # folder-derived key above is empty for every exported asset. The
     # declaration is authoritative in both layouts.
-    declared_private = {}
+    declared_private: Dict[str, Set[str]] = {}
     for path, text in files.items():
         svc = os.path.basename(os.path.dirname(path))
         code = blank(text)
@@ -1461,7 +1473,7 @@ def cross_file(files):
 NESTED_CALL = re.compile(r"\b([A-Z]\w+)\.(\w+)\s*\(\s*([A-Z]\w+)\.(\w+)\s*\(")
 
 
-def _nested_private(text, code, declared_private):
+def _nested_private(text: str, code: str, declared_private: Any) -> List[Finding]:
     """One private call nested inside another throws at runtime.
 
     AR-B7, verified on 1.45: `Svc.summarize(Svc.attempt(x))`, both PRIVATE
@@ -1496,7 +1508,7 @@ def _nested_private(text, code, declared_private):
     return out
 
 
-def _chained_calls(text, code, known):
+def _chained_calls(text: str, code: str, known: Any) -> List[Finding]:
     """A method chained onto a procedure invocation is a compile error.
 
     NR-03. A procedure invocation is treated as async and cannot have further
@@ -1548,7 +1560,7 @@ def _chained_calls(text, code, known):
 
 # ----------------------------------------------------------------- driver ---
 
-def check_text(text, expect=None):
+def check_text(text: str, expect: Any = None) -> List[Finding]:
     """Every single-file rule against one VAIL source. Returns [Finding].
 
     `expect` is what the declared name should be, derived from the file's
@@ -1581,7 +1593,8 @@ def check_text(text, expect=None):
     return out
 
 
-def check_namespace(client, package, linted=None):
+def check_namespace(client: Client, package: str,
+                    linted: Optional[List[str]] = None) -> Dict[str, List[Finding]]:
     """Lint what is DEPLOYED, with no local source tree.
 
     This is the common case, not the exception. Of the Vantiq projects on this
@@ -1625,7 +1638,7 @@ def check_namespace(client, package, linted=None):
 GENERATED = re.compile(r"GENERATED\s*--?\s*DO NOT EDIT", re.I)
 
 
-def _expected_names(dirpath, filename):
+def _expected_names(dirpath: str, filename: str) -> Tuple[str, ...]:
     """Every name this path could legitimately declare.
 
     There are two layouts in the wild and only one of them was supported, which
@@ -1653,7 +1666,8 @@ def _expected_names(dirpath, filename):
     return tuple(dict.fromkeys(names))
 
 
-def check_tree(root, linted=None):
+def check_tree(root: str,
+               linted: Optional[List[str]] = None) -> Dict[str, List[Finding]]:
     """Every .vail under root. Returns {path: [Finding]}.
 
     `linted`, a list if given, receives each path actually linted, so a caller
@@ -1681,7 +1695,8 @@ def check_tree(root, linted=None):
     return results
 
 
-def _drop_satisfied_bindings(files, results):
+def _drop_satisfied_bindings(files: Dict[str, str],
+                             results: Dict[str, List[Finding]]) -> None:
     """Remove moved-binding findings the tree shows its author already knows.
 
     A packaged rule binding `"/topics/retry"` really binds `/<package>/retry`
@@ -1706,7 +1721,7 @@ def _drop_satisfied_bindings(files, results):
     corpus = "\n".join(files.values())
     for path in list(results):
         kept = [f for f in results[path]
-                if not (getattr(f, "satisfied_by_publish", None)
+                if not (f.satisfied_by_publish
                         and names_path(corpus, f.satisfied_by_publish))]
         if kept:
             results[path] = kept

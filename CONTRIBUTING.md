@@ -113,7 +113,7 @@ code that is there.
 ## Pull requests
 
 - `python vq.py selftest` passes, and so do `python -m pytest`, `ruff check .`
-  and `mypy` (the client and the hooks are typed; keep them so).
+  and `mypy` (the package is typed, the self-test aside; keep it so).
 - `NOTES.md` is regenerated if anything in `learnings/` or the coverage map
   changed.
 - New behaviour has tests that fail without it.

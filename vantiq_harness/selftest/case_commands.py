@@ -390,6 +390,21 @@ def command_cases():
             out.append(("(the README is not in this copy; its field list is checked in the "
                         "checkout)", True))
 
+        # With no application package in the namespace, every command that
+        # needs one says so. `ops` went on with None, and the package filter
+        # raised a TypeError; typing cli.py found it.
+        served["client"] = namespace([], services=())
+        said = []
+        for cmd in ("check", "health", "ops"):
+            try:
+                code, text = run([cmd, bare])
+            except Exception as exc:  # what ops did: a traceback, not a message
+                code, text = "crashed", repr(exc)
+            said.append(code == "exit" and "could not find an application package" in text)
+        served["client"] = linted
+        out.append(("with no application package, check, health and ops each say so (%s)"
+                    % said, all(said)))
+
         import subprocess
         p = subprocess.run([sys.executable, "-m", "vantiq_harness", "--version"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
