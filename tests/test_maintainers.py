@@ -147,6 +147,25 @@ def test_the_python_floor_is_stated_once_everywhere():
     assert 'target-version = "py%s"' % floor.replace(".", "") in read("pyproject.toml")
 
 
+def test_every_placeholder_is_listed_in_the_handover():
+    """A placeholder that nobody lists is one nobody fills in. Each file that
+    carries one of the forms used for them must be named in HANDOVER.md."""
+    forms = ("<repository-url>", "<!-- Vantiq: add", "added once the repository's final")
+    handover = io.open(os.path.join(ROOT, "HANDOVER.md"), encoding="utf-8").read()
+    unlisted = []
+    for path in _repository_files(ROOT):
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        if rel in ("HANDOVER.md", "tests/test_maintainers.py") or rel.startswith("learnings/"):
+            continue
+        try:
+            text = io.open(path, encoding="utf-8").read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if any(f in text for f in forms) and "`%s`" % rel not in handover:
+            unlisted.append(rel)
+    assert not unlisted, "placeholders not listed in HANDOVER.md: %s" % unlisted
+
+
 def test_every_action_is_pinned_by_commit():
     """A tag can be moved to other code; a commit cannot."""
     loose, seen = [], 0
