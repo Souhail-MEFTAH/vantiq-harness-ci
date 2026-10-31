@@ -820,6 +820,28 @@ def blanking_cases():
     out.append(("blank preserves length", len(blank(src3)) == len(src3)))
     out.append(("blank preserves line count",
                 blank(src3).count("\n") == src3.count("\n")))
+
+    # Block comments: the one branch of blank() no case reached. Code is often
+    # commented out this way, and a rule firing inside it - or on the wrong
+    # line after it - would be wrong in a way every rule shares.
+    loop = "var i = 0\nwhile (i < 3) {\n    i = i + 1\n}\n"
+    commented = HEAD + "/*\n" + loop + "*/\nreturn 1\n"
+    out.append(("a rule does not fire on code inside a /* */ block",
+                not [f for f in check_text(commented, "Svc.thing") if f.rule == "while-loop"]))
+    after = HEAD + "/* one\n   two\n   three */\n" + loop + "return i\n"
+    lines = [f.line for f in check_text(after, "Svc.thing") if f.rule == "while-loop"]
+    want = after.split("\n").index("while (i < 3) {") + 1
+    out.append(("after a block comment, a finding reports the right line (%s)" % lines,
+                lines == [want]))
+    b4 = blank('/* a "quote and // a slash */ var x = "/* not a comment */"\n')
+    out.append(("a block comment hides quotes and //; /* inside a string is not a comment",
+                "var x =" in b4 and "quote" not in b4 and "not a comment" not in b4
+                and "slash" not in b4))
+    open_ended = "var a = 1\n/* never closed\nwhile (true) {}\n"
+    b5 = blank(open_ended)
+    out.append(("an unterminated /* blanks to the end, keeping length and lines",
+                "var a = 1" in b5 and "while" not in b5 and len(b5) == len(open_ended)
+                and b5.count("\n") == open_ended.count("\n")))
     return out
 
 

@@ -204,6 +204,15 @@ CATALOGUE = {
          "command=\"health\", package=package, clean=not errs,\n                   errors=errs))",
          "command=\"health\", package=package, clean=not errs,\n                   errors={}))"),
     ],
+    "blanking": [
+        ("block comments are not blanked", "vantiq_harness/source.py",
+         '        if c == "/" and nxt == "*":\n', "        if False:\n"),
+        ("a block comment's line breaks are lost", "vantiq_harness/source.py",
+         '            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):\n'
+         '                out.append("\\n" if text[i] == "\\n" else " ")',
+         '            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):\n'
+         '                out.append(" ")'),
+    ],
     "maintainers": [
         ("transcript excerpts are scrubbed after the cut", MINE,
          "            body = scrub(body)\n", ""),
