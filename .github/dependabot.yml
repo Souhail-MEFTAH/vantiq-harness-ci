@@ -1,0 +1,10 @@
+# The workflows pin each action by commit, so nothing moves under them
+# unannounced. Dependabot proposes each new release as a pull request, with the
+# commit and the version it names, for a person to review. The harness itself
+# has no dependencies to update: it is the standard library only.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

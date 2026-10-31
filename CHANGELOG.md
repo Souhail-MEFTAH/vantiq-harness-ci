@@ -61,8 +61,11 @@ distribution.
   `init` removes what an older flat copy left behind, and recognises hooks it
   installed in the old form, so an upgrade replaces them instead of running both.
 - The installed hooks run as `vq.py hook post-tool-use|stop`.
-- Supported Python is 3.9 and later, which is what CI tests. The documentation
-  previously claimed 3.6, which nothing tested.
+- Supported Python is 3.10 and later, which is what CI tests, through 3.14. The
+  documentation previously claimed 3.6, which nothing tested; 3.9 reached end of
+  life in October 2025.
+- The workflows pin each GitHub Action by commit rather than by tag, which can
+  be moved to other code, and Dependabot proposes the updates.
 - `rule-topic-package` is narrowed by the 1.45 evidence. A packaged rule binding
   `/topics/<name>` binds `/<package>/<name>`, which is correct when the tree
   publishes there or names that path for consumers. A dotted topic

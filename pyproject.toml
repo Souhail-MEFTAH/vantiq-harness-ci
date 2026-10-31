@@ -9,7 +9,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py310"
 line-length = 100
 extend-exclude = ["learnings"]
 
@@ -23,9 +23,7 @@ select = ["E4", "E7", "E9", "F"]
 [tool.mypy]
 # The client and the hooks are typed: they are the interface the other modules
 # and the maintainer tools build on, and what runs inside every Claude Code
-# session. mypy no longer checks against 3.9, so it checks against 3.10; CI's
-# 3.9 jobs run the same code, and `from __future__ import annotations` keeps the
-# annotations from being evaluated there.
+# session. They are checked against the oldest supported version, 3.10.
 python_version = "3.10"
 files = ["vantiq_harness/client.py", "vantiq_harness/hooks.py"]
 follow_imports = "silent"

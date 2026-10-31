@@ -12,7 +12,7 @@ deployed, checks that an assembly will install before anyone tries to, and
 carries the recorded platform behaviours that explain why something that should
 work does not.
 
-**Python 3.9 or later, standard library only.** Apache-2.0. Runs from a checkout,
+**Python 3.10 or later, standard library only.** Apache-2.0. Runs from a checkout,
 a release archive, or the copy it vendors into a project; there is nothing to
 `pip install`.
 
@@ -46,7 +46,7 @@ harness is that part, in three layers:
 
 ## Start here
 
-**You need** Python 3.9 or later, Claude Code, and Claude Code connected to
+**You need** Python 3.10 or later, Claude Code, and Claude Code connected to
 Vantiq VIA at `https://<your-vantiq-host>/mcp/io.vantiq.via.mcpServer`. Any scope
 works: a project `.mcp.json`, or a connection added with `claude mcp add` at
 local or user scope. The harness finds the connection where Claude Code does and

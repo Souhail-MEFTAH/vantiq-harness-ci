@@ -13,7 +13,7 @@ Three kinds of contribution are worth the most, in this order:
 
 ## Development
 
-Python 3.9 or later. The harness uses the standard library only, and so must
+Python 3.10 or later. The harness uses the standard library only, and so must
 everything under `vantiq_harness/`, because that is what a project's vendored
 copy runs.
 

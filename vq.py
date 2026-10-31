@@ -11,8 +11,8 @@ vendored copy can shadow a module in the project it sits in.
 import os
 import sys
 
-if sys.version_info < (3, 9):
-    sys.exit("vantiq-harness needs Python 3.9 or later; this is Python %d.%d"
+if sys.version_info < (3, 10):
+    sys.exit("vantiq-harness needs Python 3.10 or later; this is Python %d.%d"
              % sys.version_info[:2])
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

@@ -10,4 +10,4 @@ __version__ = "1.0.0.dev0"
 
 # The oldest Python the harness is tested on. CI runs every supported version
 # from this one up; the documentation claims nothing CI does not run.
-MIN_PYTHON = (3, 9)
+MIN_PYTHON = (3, 10)

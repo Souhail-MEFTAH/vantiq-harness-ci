@@ -654,7 +654,6 @@ class Client(object):
         were spending most of their time opening connections.
         """
         import http.client
-        import socket
         parts = urllib.parse.urlsplit(url)
         target = parts.path + ("?" + parts.query if parts.query else "")
         for attempt in (1, 2):
@@ -663,7 +662,7 @@ class Client(object):
                 conn.request(method, target, body=data, headers=headers)
                 resp = conn.getresponse()
                 raw = resp.read()
-            except (TimeoutError, socket.timeout):     # distinct classes before 3.10
+            except TimeoutError:        # socket.timeout too, since 3.10
                 conn.close()
                 return 0, "timed out: no answer in %ss" % self.timeout
             except (OSError, http.client.HTTPException) as exc:

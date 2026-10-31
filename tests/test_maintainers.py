@@ -133,6 +133,32 @@ def test_the_hook_trial_refuses_to_run_without_write(tmp_path):
     assert "--write" in said
 
 
+def test_the_python_floor_is_stated_once_everywhere():
+    """vq.py, MIN_PYTHON, the CI matrix and the README each state the minimum
+    Python. The README once claimed 3.6, which nothing tested."""
+    sys.path.insert(0, ROOT)
+    from vantiq_harness import MIN_PYTHON
+    floor = "%d.%d" % MIN_PYTHON
+    read = lambda rel: io.open(os.path.join(ROOT, rel), encoding="utf-8").read()  # noqa: E731
+    assert "sys.version_info < (%d, %d)" % MIN_PYTHON in read("vq.py")
+    matrix = re.search(r'python: \[([^\]]+)\]', read(".github/workflows/ci.yml")).group(1)
+    assert matrix.split(",")[0].strip().strip('"') == floor, matrix
+    assert "Python %s or later" % floor in read("README.md")
+    assert 'target-version = "py%s"' % floor.replace(".", "") in read("pyproject.toml")
+
+
+def test_every_action_is_pinned_by_commit():
+    """A tag can be moved to other code; a commit cannot."""
+    loose, seen = [], 0
+    for fn in os.listdir(os.path.join(ROOT, ".github", "workflows")):
+        text = io.open(os.path.join(ROOT, ".github", "workflows", fn), encoding="utf-8").read()
+        for m in re.finditer(r"uses:\s*([^\s#]+)", text):
+            seen += 1
+            if not re.search(r"@[0-9a-f]{40}$", m.group(1)):
+                loose.append("%s: %s" % (fn, m.group(1)))
+    assert seen and not loose, loose
+
+
 def test_every_learning_id_is_unique_and_citable():
     rows = notes_index.collect_pooled()
     ids = [r[1] for r in rows]
