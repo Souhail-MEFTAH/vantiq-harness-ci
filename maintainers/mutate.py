@@ -158,6 +158,9 @@ CATALOGUE = {
          "    if False:\n        raise VantiqError("),
         ("settings that are not a JSON object crash install", H,
          "            if not isinstance(loaded, dict):\n", "            if False:\n"),
+        ("two writes in one clock tick share a record", H,
+         'name = "w-%d-%d-%06d.json" % (time.time_ns(), os.getpid(), next(_WRITES))',
+         'name = "w-%d-%d.json" % (time.time_ns(), os.getpid())'),
     ],
     "push": [
         ("push does not read the errors before writing", "vantiq_harness/push.py",

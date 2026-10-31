@@ -106,6 +106,11 @@ distribution.
 - The self-test read the real `~/.claude.json`: the tests of `init` and the
   hooks saw the developer's own VIA servers, and CI none. Every group now runs
   with an empty home folder.
+- The hooks named each write's record by time and process. On Windows before
+  Python 3.13 the clock moves every 15.6 ms, so two writes one process recorded
+  in the same tick took the same name, the second replaced the first, and a
+  write dropped out of Stop's check. A count within the process now keeps them
+  apart. CI found it, on Windows with Python 3.10.
 - Found by type-checking, and each now refused with a clear message: `init`
   crashed when `.claude/settings.local.json` held valid JSON that was not an
   object; a client given a token without its server failed later, on

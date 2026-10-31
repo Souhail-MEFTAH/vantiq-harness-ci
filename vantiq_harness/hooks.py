@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import functools
 import io
+import itertools
 import json
 import os
 import re
@@ -323,10 +324,21 @@ def state_dir(session_id: Optional[str]) -> str:
     return path
 
 
+_WRITES = itertools.count()
+
+
 def record_write(session_id: Optional[str], entry: Dict[str, Any]) -> None:
-    """One file per write, so parallel tool calls never race on a shared file."""
+    """One file per write, so parallel tool calls never race on a shared file.
+
+    Named by the time, the process and a count within the process. Time and
+    process alone collided: on Windows before Python 3.13 the clock moves
+    every 15.6 ms, two writes recorded by one process in the same tick took
+    the same name, and the second replaced the first - a write dropped out of
+    Stop's check. CI found it, on Windows with Python 3.10. Names still sort
+    in the order the writes were made, and after those of the old form.
+    """
     d = state_dir(session_id)
-    name = "w-%d-%d.json" % (int(time.time() * 1000000), os.getpid())
+    name = "w-%d-%d-%06d.json" % (time.time_ns(), os.getpid(), next(_WRITES))
     tmp = os.path.join(d, name + ".tmp")
     with io.open(tmp, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(entry))

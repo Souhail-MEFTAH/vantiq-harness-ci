@@ -467,6 +467,26 @@ def hook_stop_cases():
     err = ERR
     out = []
     try:
+        # Every write keeps its own record, even with a clock that does not
+        # move: on Windows before Python 3.13 it moves every 15.6 ms, and
+        # records named by time and process alone replaced one another.
+        import time as _time
+        real = (_time.time, _time.time_ns)
+        _time.time, _time.time_ns = (lambda: 1793000000.0), (lambda: 1793000000000000000)
+        try:
+            for i in range(50):
+                hooks.record_write("frozen-clock", {"server": "vantiq", "kind": "procedures",
+                                                    "fqn": "com.acme.Svc.op%d" % i,
+                                                    "service": None, "deleted": False})
+        finally:
+            _time.time, _time.time_ns = real
+        kept = [w["fqn"] for w in hooks.written("frozen-clock")]
+        out.append(("50 writes in one tick of the clock keep 50 records, in order (%d)"
+                    % len(kept), kept == ["com.acme.Svc.op%d" % i for i in range(50)]))
+        hooks.record_write("frozen-clock", {"fqn": "later"})
+        out.append(("and a later write is the last one",
+                    hooks.written("frozen-clock")[-1].get("fqn") == "later"))
+
         # --- Stop ------------------------------------------------------------
         c, o, e, called = run(hooks.stop, {"session_id": "nothing-written"})
         out.append(("Stop does nothing, and calls nothing, if nothing was written",
