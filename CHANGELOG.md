@@ -19,6 +19,14 @@ distribution.
 - Three lint rules for traps that compile clean and fail at runtime on 1.45:
   unqualified system resource names inside a package, `null` fields written into
   an MCP server definition, and nested private procedure calls.
+- `maintainers/probes.py` settles a learning nobody watched happen, by the
+  smallest experiment that decides it, in a scratch package it deletes. It
+  carries probes for DM-07, PS-07, PS-03, DF-02, DF-08, PS-01 and NR-19.
+- `maintainers/install_check.py`: publish an assembly, install it in a consumer
+  namespace, and require every visible `healthCheck` to answer
+  `healthy: true`. It refuses an author namespace, and a platform whose install
+  or publish signature has changed from the one it was written against. Tested
+  against a fake server only so far.
 - The 1.45 learnings (`AR-`), and the demo-series learnings (`SC-`, `DF-`) that
   until now were cited but not published. Every id `NOTES.md` lists now resolves
   to an entry in `learnings/`.

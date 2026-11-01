@@ -266,7 +266,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   that the things known to break an install are absent, not that the install
   works. The gate that would prove it - publish, install into a clean consumer
   namespace, call `healthCheck` - writes to two namespaces, one of which a person
-  has to create, so it is not here.
+  has to create. It is `maintainers/install_check.py`, which has not yet run
+  against a real author and consumer pair, so it is not part of `vq.py`.
 - `opscheck` measures. It does not tune; the levers are a judgement call.
 - Of the recorded behaviours, about two thirds have no check: conventions no
   static check can see, and entries not yet triaged. `NOTES.md` counts both.

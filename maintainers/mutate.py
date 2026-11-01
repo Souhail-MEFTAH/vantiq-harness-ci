@@ -28,6 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 C, H, CLI, OPS = ("vantiq_harness/client.py", "vantiq_harness/hooks.py",
                   "vantiq_harness/cli.py", "vantiq_harness/opscheck.py")
 MINE = "maintainers/mine_sessions.py"
+INSTALL_CHECK = "maintainers/install_check.py"
 
 # group -> [(what the mutation undoes, file, the fixed code, the code it replaced)]
 CATALOGUE = {
@@ -229,6 +230,13 @@ CATALOGUE = {
         ("a held lock's holder is not named", "maintainers/live_check.py",
          '                    holder = io.open(owner, encoding="utf-8").read().strip()',
          '                    holder = "nobody says"'),
+        ("an install into the author namespace goes ahead", INSTALL_CHECK,
+         "        if author.namespace() == ns:\n", "        if False:\n"),
+        ("a changed platform signature goes unnoticed", INSTALL_CHECK,
+         "    if unknown or missing:\n", "    if False:\n"),
+        ("an unhealthy healthCheck passes the install", INSTALL_CHECK,
+         '            failed += not (isinstance(result, dict) and result.get("healthy") is True)',
+         "            failed += 0"),
     ],
 }
 

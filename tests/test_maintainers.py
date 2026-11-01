@@ -6,11 +6,13 @@
 learnings from, and `notes_index.py` generates NOTES.md. Neither ships in a
 vendored copy, so neither is in the self-test; both are tested here.
 """
+import argparse
 import io
 import json
 import os
 import re
 import sys
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "maintainers"))
@@ -140,6 +142,16 @@ def test_a_held_lock_is_waited_for_and_its_holder_named(tmp_path, capsys):
     assert (path / "owner.txt").exists(), "the holder's lock was touched"
 
 
+def test_the_probes_refuse_to_run_without_write(tmp_path):
+    import probes
+    try:
+        probes.main(["--project", str(tmp_path)])
+        said = ""
+    except SystemExit as exc:
+        said = str(exc)
+    assert "--write" in said
+
+
 def test_the_hook_trial_refuses_to_run_without_write(tmp_path):
     import hook_trial
     try:
@@ -193,6 +205,104 @@ def test_every_action_is_pinned_by_commit():
             if not re.search(r"@[0-9a-f]{40}$", m.group(1)):
                 loose.append("%s: %s" % (fn, m.group(1)))
     assert seen and not loose, loose
+
+
+class _Namespace(object):
+    """A namespace for install_check: the two system procedures as 1.45 declares
+    them, the installed project, and every call made."""
+
+    SIGNATURES = {
+        "Subscriber.installAssembly": ["assemblyName", "catalogName", "configuration"],
+        "Publisher.publishAssembly": ["assemblyName", "catalogName", "changeLog", "group"],
+    }
+
+    def __init__(self, name, project=None, health=None):
+        self.name, self.project, self.health = name, project, health or {}
+        self.executed = []
+
+    def namespace(self):
+        return self.name
+
+    def assert_namespace(self, expected):
+        if expected != self.name:
+            raise SystemExit("namespace %s, not %s" % (self.name, expected))
+
+    def raw(self, method, path, body=None, query=None, api=True):
+        name = urllib.parse.unquote(path.split("/", 1)[1])
+        if path.startswith("procedures/") and name in self.SIGNATURES:
+            return 200, {"parameters": [{"name": n, "required": i < 2}
+                                        for i, n in enumerate(self.SIGNATURES[name])]}
+        if path.startswith("procedures/") and name in self.health:
+            return 200, {"name": name}
+        if path.startswith("projects/") and self.project is not None:
+            return 200, self.project
+        return 400, [{"code": "io.vantiq.resource.not.found", "message": name}]
+
+    def execute(self, fqn, params=None):
+        self.executed.append((fqn, params))
+        if fqn == "Subscriber.installAssembly" and self.project is None:
+            self.project = {"visibleResources": [{"resourceReference": "/services/com.a.Iface"},
+                                                 {"resourceReference": "/documents/README.md"}]}
+        return self.health.get(fqn, {})
+
+
+def _install_args(**kw):
+    args = dict(assembly="com.a.Asset", catalog="Cat", config=None, health=None,
+                expect_consumer=None, lock=None, change_log="1.0.1: fixes")
+    args.update(kw)
+    return argparse.Namespace(**args)
+
+
+def test_the_install_check_installs_then_calls_every_visible_healthcheck():
+    import install_check
+    healthy = {"com.a.Iface.healthCheck": {"healthy": True}}
+    consumer = _Namespace("Consumer", health=healthy)
+    author = _Namespace("Author")
+    said = []
+    assert install_check.run(consumer, author, _install_args(), said.append) == 0
+    assert author.executed == [("Publisher.publishAssembly", {
+        "assemblyName": "com.a.Asset", "catalogName": "Cat", "changeLog": "1.0.1: fixes"})]
+    assert [f for f, _p in consumer.executed] == ["Subscriber.installAssembly",
+                                                  "com.a.Iface.healthCheck"]
+    unwell = _Namespace("Consumer", health={"com.a.Iface.healthCheck": {"healthy": False}})
+    assert install_check.run(unwell, None, _install_args(), said.append) == 1
+
+
+def test_the_install_check_refuses_before_writing():
+    import install_check
+    cases = [
+        (_Namespace("Same"), _Namespace("Same"), "same namespace"),
+        (_Namespace("Consumer", project={"ars_properties": {"importedProject": True}}),
+         None, "source project"),
+    ]
+    moved = _Namespace("Consumer")
+    moved.SIGNATURES = {"Subscriber.installAssembly": ["name", "catalog", "config"]}
+    cases.append((moved, None, "signature has changed"))
+    for consumer, author, why in cases:
+        try:
+            install_check.run(consumer, author, _install_args(), lambda _s: None)
+            said = ""
+        except SystemExit as exc:
+            said = str(exc)
+        assert why in said, (why, said)
+        assert not consumer.executed and not (author and author.executed), why
+
+
+def test_the_install_check_fails_an_assembly_with_no_healthcheck():
+    import install_check
+    said = []
+    assert install_check.run(_Namespace("Consumer"), None, _install_args(), said.append) == 1
+    assert any("no visible service has a healthCheck" in s for s in said)
+
+
+def test_the_install_check_refuses_to_run_without_write():
+    import install_check
+    try:
+        install_check.main(["--consumer", ".", "--assembly", "a", "--catalog", "c"])
+        said = ""
+    except SystemExit as exc:
+        said = str(exc)
+    assert "--write" in said
 
 
 def test_every_learning_id_is_unique_and_citable():

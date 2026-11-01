@@ -98,11 +98,14 @@ run what touches it against a namespace set aside for testing:
 | `... live_check.py --project <folder> --write [--expect-namespace NS] [--lock DIR]` | Also pushes a scratch package through every gate, runs `ops`, writes a procedure in no service, then deletes all of it and checks it is gone. | **yes**, a scratch package |
 | `python maintainers/bench_hooks.py --project <folder>` | What each hook costs, as Claude Code runs it. The README's figures come from this. | no |
 | `python maintainers/hook_trial.py --project <folder> --write [--lock DIR]` | A real headless Claude Code session writes a procedure that does not compile; the hook must tell Claude. Needs the Claude Code CLI, signed in. | **yes**, one procedure |
+| `python maintainers/probes.py --project <folder> --write [--only ID ...]` | Settles a learning nobody watched happen, by the smallest experiment that decides it, and says whether it holds on that build. | **yes**, a scratch package |
+| `python maintainers/install_check.py --consumer <folder> --assembly A --catalog C --write [--publish --author <folder> --change-log T]` | Publishes an assembly, installs it in a consumer namespace, and requires every visible `healthCheck` to answer `healthy: true`. Refuses an author namespace. Not yet run against a real author and consumer pair. | **yes**, an install |
 
 `<folder>` is a project whose Claude Code configuration holds the VIA connection.
 `--lock` takes a directory as a lock first, for a namespace several people
-share. The `live` workflow runs `live_check.py` by hand from GitHub, given the
-secret `VANTIQ_TOKEN` and the variable `VANTIQ_HOST`.
+share; the holder writes `owner.txt` in it, and a tool that has to wait says
+whom for. The `live` workflow runs `live_check.py` by hand from GitHub, given
+the secret `VANTIQ_TOKEN` and the variable `VANTIQ_HOST`.
 
 `python maintainers/mutate.py` undoes each fix this release made, on a copy, and
 requires a test to fail on every one; the `mutations` workflow runs it by hand.

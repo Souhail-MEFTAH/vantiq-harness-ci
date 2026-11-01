@@ -27,6 +27,17 @@ placeholder forms and is not listed above.
 - **Dependabot** is configured (`.github/dependabot.yml`) for the Actions,
   which are pinned by commit.
 
+## Not yet run against a real namespace
+
+- **`maintainers/probes.py`.** Written and tested here, but the shared test
+  namespace was held by another session's lock throughout, and the tool does
+  not break a lock. Until it runs, DM-07 and PS-07 stay recorded as unverified
+  conventions, and the DF-08 probe of `replace("{", ...)` - a call one shipped
+  asset makes - is undecided.
+- **`maintainers/install_check.py`.** Needs an author namespace and a consumer
+  namespace connected to the same catalog. Run it once against such a pair
+  before moving it into `vq.py asset`.
+
 ## Decisions
 
 - **History.** The branch is the earlier history plus this release's
@@ -52,8 +63,9 @@ mypy
 python maintainers/mutate.py
 python maintainers/live_check.py --project <folder> --write --expect-namespace <namespace>
 python maintainers/hook_trial.py --project <folder> --write
+python maintainers/probes.py --project <folder> --write
 ```
 
-The last two write to a namespace, a scratch package each, and delete what
+The last three write to a namespace, a scratch package each, and delete what
 they wrote; run them against one set aside for testing. See
 `CONTRIBUTING.md`.
