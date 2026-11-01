@@ -151,6 +151,9 @@ distribution.
   after it.
 - `mine_sessions.py` redacted Vantiq tokens in the URL-safe base64 alphabet only,
   and passed a standard-alphabet token through.
+- `mutate.py` counted every mutation of a maintainer tool as caught: on the
+  mutated copy, the test that checks each entry's code is present failed
+  first, and pytest stopped there. It is now left out of those runs.
 - `where-method-call` reported an assignment to a variable named `where` as a
   method call inside a WHERE clause.
 - The Stop hook reported its reads as writes: one procedure written read back

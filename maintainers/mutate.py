@@ -224,11 +224,18 @@ CATALOGUE = {
     "maintainers": [
         ("transcript excerpts are scrubbed after the cut", MINE,
          "            body = scrub(body)\n", ""),
+        ("the lock does not say who holds it", "maintainers/live_check.py",
+         '    io.open(owner, "w", encoding="utf-8").write(\n', "    str(\n"),
+        ("a held lock's holder is not named", "maintainers/live_check.py",
+         '                    holder = io.open(owner, encoding="utf-8").read().strip()',
+         '                    holder = "nobody says"'),
     ],
 }
 
 # Mutations whose tests are in pytest rather than the self-test.
 PYTEST = {"maintainers"}
+# The pytest test that runs check_patterns; see _verdict.
+SELF_CHECK = "test_every_mutation_still_names_code_that_is_there"
 
 
 def check_patterns(root=ROOT):
@@ -266,7 +273,11 @@ def _remove(path):
 def _verdict(root, use_pytest):
     """(failed cleanly, failures) for the tests of one copy."""
     if use_pytest:
-        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "tests"],
+        # Not the test that runs --check: on a mutated copy the fixed code is
+        # gone by design, so it failed first, -x stopped there, and every
+        # mutation counted as caught whatever the other tests did.
+        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "tests", "--deselect",
+                            "tests/test_maintainers.py::" + SELF_CHECK],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            universal_newlines=True, cwd=root, timeout=900)
         lines = [ln for ln in p.stdout.splitlines() if ln.startswith(("FAILED", "ERROR"))]

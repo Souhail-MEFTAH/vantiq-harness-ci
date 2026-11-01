@@ -111,16 +111,33 @@ def test_every_mutation_still_names_code_that_is_there():
     checking anything; this catches it the day it happens."""
     stale = mutate.check_patterns()
     assert not stale, "stale entries in maintainers/mutate.py: %s" % stale
+    # mutate.py leaves this test out of its own runs, by name.
+    assert mutate.SELF_CHECK == sys._getframe().f_code.co_name
 
 
 def test_the_live_lock_is_taken_and_released(tmp_path):
     path = str(tmp_path / "lock")
     with live_check.lock(path):
         assert os.path.isdir(path)
+        owner = tmp_path / "lock" / "owner.txt"
+        assert owner.exists() and "vantiq-harness" in owner.read_text()
         # A synced folder marks a new directory read-only, and removal honours
         # it: the first live run left the lock held.
         os.chmod(path, 0o555)
     assert not os.path.exists(path)
+
+
+def test_a_held_lock_is_waited_for_and_its_holder_named(tmp_path, capsys):
+    path = tmp_path / "lock"
+    path.mkdir()
+    (path / "owner.txt").write_text("another session\nsince noon\n")
+    try:
+        with live_check.lock(str(path), wait=0):
+            raise AssertionError("took a lock somebody holds")
+    except SystemExit as exc:
+        assert "could not take" in str(exc)
+    assert "held by: another session / since noon" in capsys.readouterr().out
+    assert (path / "owner.txt").exists(), "the holder's lock was touched"
 
 
 def test_the_hook_trial_refuses_to_run_without_write(tmp_path):

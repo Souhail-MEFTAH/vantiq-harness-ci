@@ -93,33 +93,55 @@ def vq(*args):
 
 @contextlib.contextmanager
 def lock(path, wait=1800):
-    """A directory as a lock: mkdir takes it, rmdir releases it."""
+    """A directory as a lock: mkdir takes it, rmdir releases it.
+
+    The holder writes `owner.txt` inside, saying who and since when, as the
+    other sessions sharing a namespace do; a tool that waits says whom for.
+    """
     if not path:
         yield
         return
-    start = time.time()
+    start, said = time.time(), False
+    owner = os.path.join(path, "owner.txt")
     while True:
         try:
             os.mkdir(path)
             break
         except FileExistsError:
-            if time.time() - start > wait:
+            if not said:
+                try:
+                    holder = io.open(owner, encoding="utf-8").read().strip()
+                except OSError:
+                    holder = "nobody says"
+                print("waiting for the lock %s, held by: %s"
+                      % (path, " / ".join(holder.splitlines())), flush=True)
+                said = True
+            if time.time() - start >= wait:
                 raise SystemExit("could not take the lock %s in %ds" % (path, wait))
             time.sleep(5)
+    io.open(owner, "w", encoding="utf-8").write(
+        "vantiq-harness %s\n%s\n" % (os.path.basename(sys.argv[0]),
+                                     time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     print("took the lock %s" % path)
     try:
         yield
     finally:
         try:
-            os.rmdir(path)
+            _release(path, owner)
         except PermissionError:
             # A synced folder - OneDrive - marks the new directory read-only,
             # and removal honours that: the first run of this tool left the
             # lock held. Clear the attribute and try once more.
             import stat
             os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
-            os.rmdir(path)
+            _release(path, owner)
         print("released the lock %s" % path)
+
+
+def _release(path, owner):
+    if os.path.exists(owner):
+        os.remove(owner)
+    os.rmdir(path)
 
 
 # ------------------------------------------------------------------ reads ---
