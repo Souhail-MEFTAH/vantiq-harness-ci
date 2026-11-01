@@ -320,6 +320,16 @@ def test_coverage_names_only_learnings_that_exist():
     assert not orphans, "POOLED_COVERAGE maps ids no learnings file has: %s" % orphans
 
 
+def test_every_coverage_entry_names_a_layer_or_says_why_not():
+    """Anything not in NOT_ENFORCED counts as enforced, so a misspelt
+    `convetion` would have claimed a check that does not exist."""
+    layers = {"lint", "client", "push", "opscheck", "assetcheck", "uilint", "publish",
+              "hooks", "lint + uilint"} | set(notes_index.NOT_ENFORCED)
+    odd = sorted((k, w) for k, (w, _what) in notes_index.POOLED_COVERAGE.items()
+                 if w not in layers)
+    assert not odd, odd
+
+
 def test_corrections_and_groups_name_real_entries():
     ids = set(r[1] for r in notes_index.collect_pooled())
     corrected = set(notes_index.CORRECTIONS)

@@ -52,6 +52,9 @@ Run the prompt in [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) over your own
 Claude Code history, then open a pull request adding the file it produces to
 `learnings/`. Your entries appear in `NOTES.md` as untriaged once it is
 regenerated, which is the honest default: most learnings are not checkable.
+Triage files each one in `POOLED_COVERAGE` (`maintainers/notes_index.py`): the
+check that enforces it, `convention` for what no check can see, or
+`operations` for running the platform rather than building on it.
 
 Before you open the pull request, check two things:
 

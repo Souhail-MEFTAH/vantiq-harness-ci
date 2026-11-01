@@ -530,6 +530,31 @@ return h
 """, "missing-builtin", False))
 
 
+# SC-A18 and PS-03: both compile, and neither exists in a form that runs.
+CASES.append(("Object.keys(), which VAIL does not have", """
+var names = Object.keys(profile)
+return names
+""", "missing-builtin", True))
+
+
+CASES.append(("Object.clone() and keySet(), which it does", """
+var copy = Object.clone(profile)
+return copy.keySet()
+""", "missing-builtin", False))
+
+
+CASES.append(("a bare random()", """
+var jitter = random(1000)
+return jitter
+""", "missing-builtin", True))
+
+
+CASES.append(("Math.random(min, max)", """
+var jitter = Math.random(0, 1000)
+return jitter
+""", "missing-builtin", False))
+
+
 # --- DM-04: exception() is Java MessageFormat --------------------------------
 CASES.append(("exception with a bare {} placeholder", """
 exception("io.atlas.refused", "cannot do this operation ({}).", [name])
@@ -592,6 +617,20 @@ CASES.append(("a property named `where` is not the WHERE keyword", """
 var whereStore = pre.where.storeId != null ? SimulationEngine.evalTemplate(pre.where.storeId) : null
 return whereStore
 """, "where-method-call", False))
+
+
+# --- DF-02: a ternary in WHERE stops the procedure generating ----------------
+CASES.append(("a ternary inside a WHERE clause", """
+var sub = SELECT ONE assetId FROM com.atlas.health.Asset WHERE assetType == (plat != null ? plat.assetType : "uas")
+return sub
+""", "where-ternary", True))
+
+
+CASES.append(("the ternary hoisted into a variable before the query", """
+var wanted = plat != null ? plat.assetType : "uas"
+var sub = SELECT ONE assetId FROM com.atlas.health.Asset WHERE assetType == wanted
+return sub
+""", "where-ternary", False))
 
 
 # --- NR-22: two $ operator keys on one object collapse -----------------------
@@ -796,6 +835,53 @@ WHEN MESSAGE ARRIVES FROM TemperatureSensorSource
 
 var n = 1
 """, "when-alias", False, None, RULE_HEAD))
+
+
+# --- PS-01: a rule's name cannot contain a dot --------------------------------
+CASES.append(("a rule named Service.handler", """
+RULE AlertService.onAnomaly
+WHEN EVENT OCCURS ON "demo.eda.AlertService/anomaly" AS event
+var x = event.value
+""", "rule-name-dot", True, None, RULE_HEAD))
+
+
+CASES.append(("Service_handler, with the dotted path in the WHEN", """
+RULE AlertService_onAnomaly
+WHEN EVENT OCCURS ON "demo.eda.AlertService/anomaly" AS event
+var x = event.value
+""", "rule-name-dot", False, None, RULE_HEAD))
+
+
+# --- NR-19: a topic event has `value`, not `newValue` -------------------------
+CASES.append(("event.newValue in a topic-triggered rule", """
+RULE onReading
+WHEN EVENT OCCURS ON "/topics/demo/readings" AS event
+var reading = event.newValue
+""", "topic-new-value", True, None, RULE_HEAD))
+
+
+CASES.append(("event.value in a topic-triggered rule", """
+RULE onReading
+WHEN EVENT OCCURS ON "/topics/demo/readings" AS event
+var reading = event.value
+""", "topic-new-value", False, None, RULE_HEAD))
+
+
+# The form the platform generates for agents: the alias is reassigned to the
+# payload, and a field of the payload may be called anything.
+CASES.append(("newValue read after the alias is reassigned to the payload", """
+RULE onReading
+WHEN EVENT OCCURS ON "/topics/demo/readings" AS event
+event = event.value
+var reading = event.newValue
+""", "topic-new-value", False, None, RULE_HEAD))
+
+
+CASES.append(("newValue on a type's update event is correct", """
+RULE onTicketChange
+WHEN EVENT OCCURS ON "/types/demo.Ticket/update" AS event
+var after = event.newValue
+""", "topic-new-value", False, None, RULE_HEAD))
 
 
 def blanking_cases():

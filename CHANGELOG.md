@@ -19,6 +19,24 @@ distribution.
 - Three lint rules for traps that compile clean and fail at runtime on 1.45:
   unqualified system resource names inside a package, `null` fields written into
   an MCP server definition, and nested private procedure calls.
+- Every learning is triaged. Two that nobody watched happen, DM-07 and PS-07,
+  are filed as conventions until `maintainers/probes.py` has run. Each was
+  checked against 2,123 `.vail` files and 293 exported rules from the demos and
+  assets, and a check was added only where shipping code never does what it
+  flags:
+  - lint: `rule-name-dot`, a rule named `Service.handler`, which will not save
+    (PS-01); `topic-new-value`, `event.newValue` in a topic-triggered rule,
+    which reads null (NR-19); `where-ternary`, a `?:` in a WHERE clause, which
+    stops a service procedure generating with no error anywhere (DF-02); and
+    `missing-builtin` now knows `Object.keys()` (SC-A18) and a bare `random()`,
+    which throws when it runs (PS-03).
+  - the client refuses a Secret written under `value` (NR-29), a type `role`
+    other than `standard` or `schema`, and an index whose `keys` is a map, which
+    the server accepts and which then indexes nothing useful (SC-A05). It now
+    checks a PUT body as it does a POST.
+  - `NOTES.md` gains an **Operations** section: 45 entries about deploying,
+    connecting, backing up and the tools around the platform, which were
+    neither checks nor conventions.
 - `maintainers/probes.py` settles a learning nobody watched happen, by the
   smallest experiment that decides it, in a scratch package it deletes. It
   carries probes for DM-07, PS-07, PS-03, DF-02, DF-08, PS-01 and NR-19.

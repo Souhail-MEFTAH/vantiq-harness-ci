@@ -40,7 +40,9 @@ POOLED_COVERAGE = {
     # learnings/; before that they were matched by a phrase from the title,
     # which is how a title edit silently moved a note out of coverage.
     # "convention" means it cannot be checked and lives in the scaffold or
-    # a review.
+    # a review. "operations" means it is about running the platform - a
+    # deployment, a connector, a backup, the tools around it - which no check
+    # of a project or a namespace can see.
     "SC-A01":  ("lint", "indented-return"),
     "SC-A02":  ("lint", "reserved-var"),
     "SC-A03":  ("lint", "reserved-var"),
@@ -188,6 +190,115 @@ POOLED_COVERAGE = {
     "NC-10": ("convention", "restart before trusting a subagent's MCP tool list"),
     "NR-31": ("convention", "POST, then PUT the identical body, to compile it"),
     "NC-06": ("convention", "a Visual Event Handler's package must be compound"),
+    # --- triaged for the first release, each against 2,123 VAIL files and 293
+    # rules from the demos and assets: a rule is added only where shipping
+    # code never does the thing it flags.
+    "SC-A05": ("client", "body_trap: a type's role, an index's keys"),
+    "SC-A18": ("lint", "instant-method + missing-builtin"),
+    "SC-22":  ("opscheck", "three warm-up calls before timing"),
+    "DF-02":  ("lint", "where-ternary"),
+    "NR-19":  ("lint", "topic-new-value"),
+    "NR-29":  ("client", "body_trap: `secret`, not `value`"),
+    "NR-40":  ("client", "namespace() / assert_namespace"),
+    "PS-01":  ("lint", "rule-name-dot"),
+    "PS-03":  ("lint", "missing-builtin"),
+    "PS-08":  ("lint", "indented-return"),
+    "PS-11":  ("push", "vailErrors, service level"),
+    "SC-A15": ("convention", "order a severity ladder so every rung can be reached"),
+    "SC-A17": ("convention", "Math.exp, log, pow and sqrt are exact; use them"),
+    "SC-21":  ("convention", "key an approval on its subject, not on the pass that raised it"),
+    "SC-34":  ("convention", "tell a log from a fixture by creation-time spread, not row count"),
+    "SC-36":  ("convention", "a refreshInterval is a cache TTL; read the code before tuning it"),
+    "SC-39":  ("convention", "port a fix only where its symptom is"),
+    "SC-41":  ("convention", "gating a scheduler stops its work, not its dispatches"),
+    "DF-01":  ("convention", "a query on a property the type lacks throws only on the path "
+                             "that runs it; run every path"),
+    "DF-04":  ("convention", "carry the risk basis onto the approval"),
+    "DF-05":  ("convention", "add a field; never repurpose one"),
+    "DF-06":  ("convention", "write a link only when there is one to write"),
+    "DF-07":  ("convention", "an escalation must not feed its own acknowledgment window"),
+    "DF-08":  ("convention", "`replace()` takes a regex; strip a literal by position"),
+    "DF-10":  ("convention", "bound every list that is appended to"),
+    "DF-11":  ("convention", "a placeholder element needs its own id, and removing"),
+    "DF-14":  ("convention", "seed what the code looks up"),
+    "DF-16":  ("convention", "size an acknowledgment window to the slowest answer"),
+    "DF-17":  ("convention", "a scenario's event types must be ones an agent handles"),
+    "DF-18":  ("convention", "check-then-insert is not atomic; catch the duplicate as well"),
+    "DF-21":  ("convention", "an agent must not repeat an identical message"),
+    "DF-23":  ("convention", "a test that skips a case hides it"),
+    "DF-24":  ("convention", "an expiry is time until, not time since"),
+    "DM-07":  ("convention", "unverified: maintainers/probes.py settles it"),
+    "DM-09":  ("convention", "a called procedure sees its caller's Context"),
+    "DM-12":  ("convention", "resolve people by preferredUsername(); key on system.users._id"),
+    "DM-13":  ("convention", "no account can be deactivated from VAIL"),
+    "NR-04":  ("convention", "split a chained call out of a compound condition"),
+    "NR-10":  ("convention", "pass a `$regex` value straight from a String parameter"),
+    "NR-11":  ("convention", "substring search is `WITH where` and `$regex`; "
+                             "where-method-call's finding says so"),
+    "NR-16":  ("convention", "a DELETE that may match nothing throws; catch it"),
+    "NR-21":  ("convention", "a VAIL collaborations insert needs results and collaborators"),
+    "NR-25":  ("convention", "a Visual Event Handler takes POST, PUT, a service edit, PUT"),
+    "NR-28":  ("convention", "a token's expiresAt is not honoured; revoke it"),
+    "NR-32":  ("convention", "update an MCP server with PUT; a second POST changes nothing"),
+    "NR-34":  ("convention", "a document's name comes from the multipart filename"),
+    "NR-37":  ("convention", "copy an MCP server's shape from a working one"),
+    "NR-39":  ("convention", "PUT on an LLM merges `config`; remove a key explicitly"),
+    "NR-44":  ("convention", "always send `subassemblies` on those three components"),
+    "NR-45":  ("convention", "some GenAI properties cannot be exposed or targeted"),
+    "NR-46":  ("convention", "a VEH VAIL task needs `VAIL` and useEventValue: true"),
+    "NR-47":  ("convention", "write the Procedure component's shape by hand"),
+    "NR-52":  ("convention", "normalise serverUri() before joining a path to it"),
+    "NR-54":  ("convention", "delete in the namespace before deleting in the export"),
+    "PS-07":  ("convention", "unverified: maintainers/probes.py settles it"),
+    "PS-19":  ("convention", "set rulesSuppressed: false on a type a rule or screen watches"),
+    "PS-24":  ("convention", "the A2A checkbox creates an LLM and an empty secret; "
+                             "configure both"),
+    # --- operations: the platform's deployment, connectors, backups and tools
+    "DF-12":  ("operations", "runtime errors are in `logs`; `audits` holds CRUD and quota"),
+    "DM-15":  ("operations", "Python connector"),
+    "DM-17":  ("operations", "REST errors"),
+    "DM-19":  ("operations", "Python connector"),
+    "DM-20":  ("operations", "Python connector, tokens"),
+    "DM-22":  ("operations", "curl"),
+    "DM-23":  ("operations", "the MCP servers"),
+    "DM-24":  ("operations", "the MCP servers"),
+    "DM-25":  ("operations", "the MCP servers"),
+    "DM-26":  ("operations", "Python connector"),
+    "DM-27":  ("operations", "Python connector"),
+    "DM-28":  ("operations", "Python connector, tokens"),
+    "DM-29":  ("operations", "Python connector"),
+    "DM-30":  ("operations", "Python connector"),
+    "DM-31":  ("operations", "Python connector"),
+    "DM-32":  ("operations", "Python connector"),
+    "DM-33":  ("operations", "namespace invites"),
+    "DM-34":  ("operations", "Python connector"),
+    "DM-38":  ("operations", "Kubernetes deployment"),
+    "DM-39":  ("operations", "Kubernetes deployment"),
+    "DM-40":  ("operations", "Kubernetes deployment"),
+    "DM-41":  ("operations", "Kubernetes deployment"),
+    "DM-42":  ("operations", "Kubernetes deployment"),
+    "DM-43":  ("operations", "Kubernetes deployment"),
+    "DM-44":  ("operations", "Kubernetes deployment"),
+    "DM-45":  ("operations", "Kubernetes deployment"),
+    "DM-46":  ("operations", "Kubernetes deployment"),
+    "DM-47":  ("operations", "Kubernetes deployment, licence"),
+    "DM-48":  ("operations", "Kubernetes deployment"),
+    "DM-49":  ("operations", "Kubernetes deployment"),
+    "DM-50":  ("operations", "Kubernetes deployment"),
+    "DM-51":  ("operations", "upgrades"),
+    "DM-52":  ("operations", "Kubernetes deployment"),
+    "DM-53":  ("operations", "Kubernetes deployment"),
+    "DM-54":  ("operations", "Kubernetes deployment"),
+    "DM-55":  ("operations", "Kubernetes deployment"),
+    "DM-56":  ("operations", "Python connector, export"),
+    "DM-57":  ("operations", "Python connector"),
+    "DM-58":  ("operations", "Python connector"),
+    "DM-59":  ("operations", "Python connector"),
+    "DM-60":  ("operations", "Python connector"),
+    "DM-61":  ("operations", "backups"),
+    "DM-62":  ("operations", "backups"),
+    "NR-53":  ("operations", "Deployments"),
+    "PS-21":  ("operations", "the MCP servers"),
 }
 
 
@@ -304,8 +415,13 @@ SAME_AS = [
 ]
 
 
+# Everything else in POOLED_COVERAGE names the layer that enforces the entry.
+NOT_ENFORCED = ("convention", "operations", "disproved")
+
+
 def render():
-    """(NOTES.md text, (recorded, enforced, convention, untriaged, disproved))."""
+    """(NOTES.md text, (recorded, enforced, convention, operations, untriaged,
+    disproved))."""
     rows = collect_pooled()
     if not rows:
         raise SystemExit("no learnings files in %s" % POOLED_DIR)
@@ -314,9 +430,9 @@ def render():
         return id_key(row[1])
 
     disproved = sorted((r for r in rows if r[3] == "disproved"), key=key)
-    enforced = sorted((r for r in rows if r[3] and r[3] not in ("convention", "disproved")),
-                      key=key)
+    enforced = sorted((r for r in rows if r[3] and r[3] not in NOT_ENFORCED), key=key)
     convention = sorted((r for r in rows if r[3] == "convention"), key=key)
+    operations = sorted((r for r in rows if r[3] == "operations"), key=key)
     untriaged = sorted((r for r in rows if not r[3]), key=key)
     files = sorted(set(r[0] for r in rows), key=lambda f: id_key(f + "-00"))
 
@@ -333,6 +449,8 @@ def render():
     out.append("| recorded learnings | %d |\n" % len(rows))
     out.append("| enforced by a check | %d |\n" % len(enforced))
     out.append("| convention only, cannot be checked | %d |\n" % len(convention))
+    out.append("| operations: deployment, connectors, backups, tools | %d |\n"
+               % len(operations))
     out.append("| not yet triaged | %d |\n" % len(untriaged))
     out.append("| disproved by later evidence | %d |\n" % len(disproved))
     out.append("\nEvery row has an id, and every id is an entry in `learnings/`, "
@@ -361,11 +479,21 @@ def render():
     for _f, ident, title, _w, what in convention:
         out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), what))
 
-    out.append("\n## Not yet triaged\n\n")
-    out.append("Recorded, but nobody has decided whether it is checkable. This "
-               "list existing is the point: it shrinks or it explains itself.\n\n")
-    for _f, ident, title, _w, _x in untriaged:
-        out.append("- %s %s\n" % (ident, cell(title, 110, False)))
+    out.append("\n## Operations\n\n")
+    out.append("How the platform behaves when it is deployed, connected, backed up "
+               "or driven by its tools. Real, and recorded with evidence, but "
+               "nothing in a project or a namespace shows it, so no check of "
+               "either can. Read these before doing the thing they name.\n\n")
+    out.append("| id | Learning | Area |\n|---|---|---|\n")
+    for _f, ident, title, _w, what in operations:
+        out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), what))
+
+    if untriaged:
+        out.append("\n## Not yet triaged\n\n")
+        out.append("Recorded, but nobody has decided whether it is checkable. This "
+                   "list existing is the point: it shrinks or it explains itself.\n\n")
+        for _f, ident, title, _w, _x in untriaged:
+            out.append("- %s %s\n" % (ident, cell(title, 110, False)))
 
     titles = dict((r[1], r[2]) for r in rows)
     out.append("\n## Corrections\n\n")
@@ -384,12 +512,12 @@ def render():
     for ids, finding in SAME_AS:
         out.append("- %s: %s\n" % (", ".join(ids), finding))
 
-    return "".join(out), (len(rows), len(enforced), len(convention), len(untriaged),
-                          len(disproved))
+    return "".join(out), (len(rows), len(enforced), len(convention), len(operations),
+                          len(untriaged), len(disproved))
 
 
 def build():
-    """Write NOTES.md. Returns (recorded, enforced, convention, untriaged, disproved)."""
+    """Write NOTES.md. Returns the counts render() does."""
     text, counts = render()
     io.open(os.path.join(REPO, "NOTES.md"), "w", encoding="utf-8",
             newline="\n").write(text)
@@ -397,5 +525,5 @@ def build():
 
 
 if __name__ == "__main__":
-    print("NOTES.md: %d learnings, %d enforced, %d convention, %d untriaged, "
-          "%d disproved" % build())
+    print("NOTES.md: %d learnings, %d enforced, %d convention, %d operations, "
+          "%d untriaged, %d disproved" % build())

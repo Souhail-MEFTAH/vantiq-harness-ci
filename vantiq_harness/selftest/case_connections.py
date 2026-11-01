@@ -68,6 +68,25 @@ def client_cases():
     out.append(("a project with no description is allowed",
                 not body_trap("projects", {"name": "P"})))
 
+    # NR-29: the Secret's field is `secret`.
+    out.append(("a Secret written under `value` is refused",
+                bool(body_trap("secrets", {"name": "apiKey", "value": "x"}))))
+    out.append(("a Secret written under `secret` is allowed",
+                not body_trap("secrets", {"name": "apiKey", "secret": "x"})))
+
+    # SC-A05: two roles, and index keys are a list.
+    out.append(("a type with the role `entity` is refused",
+                bool(body_trap("types", {"name": "T", "role": "entity"}))))
+    out.append(("a type index keyed by a {field: direction} map is refused, "
+                "on an update as on a create",
+                bool(body_trap("types/T", {"name": "T",
+                                           "indexes": [{"keys": {"id": 1}}]}))))
+    out.append(("a schema type with a list of index keys is allowed, and so "
+                "is one that names no role",
+                not body_trap("types", {"name": "T", "role": "schema",
+                                        "indexes": [{"keys": ["id"], "options": {}}]})
+                and not body_trap("types", {"name": "T", "properties": {}})))
+
     # NC-06 is deliberately NOT a guard: the entry records the error but not
     # the create body, so which field holds the package would be a guess, and a
     # guessed field in raw() refuses valid writes. This asserts the silence.
@@ -448,6 +467,19 @@ def read_cases():
     out.append(("put sends the record back without the fields the server manages (NR-36)",
                 status == 200 and p.puts == [("genaiflows/com.acme.flow",
                                               {"name": "com.acme.flow", "steps": [1]})]))
+    # A PUT body meets the same traps as a POST (SC-A05), and is never sent.
+    # _Served replaces raw(), where the traps are; this client has the real
+    # one, and a port nothing listens on, so a request that got out would
+    # come back as status 0 rather than be refused.
+    from ..client import Client
+    try:
+        Client(server="http://127.0.0.1:9", token="t").put(
+            "types", "com.acme.T", {"name": "com.acme.T", "indexes": [{"keys": {"id": 1}}]})
+        refused = False
+    except VantiqError as exc:
+        refused = "list of field names" in str(exc)
+    out.append(("a type update with an index keyed by a map is refused before it is sent",
+                refused))
 
     # snapshot and diff_snapshot: what a push says it changed.
     tables = {

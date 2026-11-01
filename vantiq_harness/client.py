@@ -420,7 +420,7 @@ def _path_trap(path: str, method: str = "GET") -> Optional[str]:
 
 
 def body_trap(resource: str, body: Any) -> Optional[str]:
-    """The reason this create body is wrong, or None.
+    """The reason this create or update body is wrong, or None.
 
     NC-11: `system.projects` has no `description`, unlike most resources, and
     the failure cascades. "The property: system.projects.description is not
@@ -446,6 +446,37 @@ def body_trap(resource: str, body: Any) -> Optional[str]:
         return ("`system.projects` defines no `description` property; the create "
                 "is rejected and every later step that attaches to this project "
                 "then reports the project missing.")
+    # NR-29: "The property: system.secrets.value is not defined." The field is
+    # `secret`, and a read returns the metadata only.
+    if head == "secrets" and "value" in body:
+        return ("a Secret's value goes in `secret`, not `value`, which "
+                "`system.secrets` does not define; reads never return it.")
+    if head == "types":
+        return _type_trap(body)
+    return None
+
+
+TYPE_ROLES = ("standard", "schema")
+
+
+def _type_trap(body: Dict[str, Any]) -> Optional[str]:
+    """SC-A05, from the Supply Chain demo's platform notes.
+
+    There is no `entity` role, and `io.vantiq.modelmgr.type.role.unknown`
+    arrives only on the write. `indexes[].keys` is a list of field names: a
+    `{field: direction}` map is accepted and then does nothing useful, which
+    is the worse of the two. 225 type definitions across the demos and assets
+    use only these two roles, and a list for every one of their 360 indexes.
+    """
+    role = body.get("role")
+    if role is not None and role not in TYPE_ROLES:
+        return ("a type's `role` is `standard` or `schema`; %r is refused with "
+                "io.vantiq.modelmgr.type.role.unknown." % (role,))
+    for index in body.get("indexes") or []:
+        if isinstance(index, dict) and isinstance(index.get("keys"), dict):
+            return ("an index's `keys` is a list of field names; the map %s is "
+                    "accepted and does not index anything useful. Write %s."
+                    % (json.dumps(index["keys"]), json.dumps(list(index["keys"]))))
     return None
 
 
@@ -572,8 +603,8 @@ class Client(object):
             query: Optional[Mapping[str, Any]] = None, api: bool = True) -> Tuple[int, Any]:
         """One request. Returns (status, body), the body parsed as JSON when it is.
 
-        Refuses before sending a path or POST body that matches a recorded trap
-        (see _path_trap and body_trap), raising VantiqError.
+        Refuses before sending a path, or a POST or PUT body, that matches a
+        recorded trap (see _path_trap and body_trap), raising VantiqError.
 
         A failure to get any answer - a refused connection, a timeout - is status
         0. A timeout usually means a write LANDED: the caller must re-read before
@@ -583,7 +614,8 @@ class Client(object):
             trap = _path_trap(path, method)
             if trap:
                 raise VantiqError("%s %s: %s" % (method, path, trap))
-            if method == "POST":
+            # PUT too: a type's indexes are as wrong in an update as in a create.
+            if method in ("POST", "PUT"):
                 trap = body_trap(path, body)
                 if trap:
                     raise VantiqError("%s %s: %s" % (method, path, trap))

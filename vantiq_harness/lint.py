@@ -983,6 +983,67 @@ def rule_when_alias(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     return out
 
 
+def rule_rule_name_dot(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
+    """A rule's name cannot contain a `.`.
+
+    PS-01, a forced deviation recorded across independent task reports: a rule
+    named after the service it belongs to, `AlertService.onAnomaly`, will not
+    save, because the rule-name grammar rejects the dot. Only the event path
+    inside the WHEN clause may carry dots. The package comes from the
+    `package` line, never from the name: 293 rules across three demos and four
+    assets each name themselves with one identifier.
+    """
+    if not _is_rule(code):
+        return []
+    out = []
+    for m in re.finditer(r"^[ \t]*RULE\s+(\w+(?:\.\w+)+)", code, re.M | re.I):
+        out.append(Finding(
+            "rule-name-dot", line_of(text, m.start()),
+            "the rule name `%s` contains a `.`, which the rule-name grammar "
+            "rejects, so the rule will not save. Name it `%s`; the dotted path "
+            "belongs in the WHEN clause." % (m.group(1), m.group(1).replace(".", "_")),
+            line_text(text, m.start()), note="PS-01"))
+    return out
+
+
+def rule_topic_new_value(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
+    """A topic event carries `value`; `newValue` belongs to a type's events.
+
+    NR-19: a rule on `WHEN EVENT OCCURS ON "/topics/..."` read
+    `event.newValue`, got null, and was found only through ArsRuleSnapshot
+    error records. Every topic-triggered rule in the corpus - 244 of them,
+    including those the platform generates for agents - reads `.value`, and
+    none reads `newValue`.
+
+    Only the WHEN clause's own alias is checked, and only until the body
+    assigns to it: the generated rules start `event = event.value`, after which
+    `event.newValue` is a field of the payload, and correct.
+    """
+    if not _is_rule(code):
+        return []
+    out = []
+    for m in re.finditer(r"^[ \t]*WHEN\s+(?:EVENT|PUBLISH)\s+OCCURS\s+ON\b([^\n]*)",
+                         code, re.M | re.I):
+        # The path is a string, which `code` has blanked; read it from `text`.
+        topic = re.search(r"\"/topics/[^\"]*\"", text[m.start(1):m.end(1)])
+        alias = re.search(r"\bAS\s+(\w+)", m.group(1), re.I)
+        if not topic or not alias:
+            continue
+        name = re.escape(alias.group(1))
+        body = code[m.end():]
+        use = re.search(r"(?<![\w.])%s\s*\.\s*newValue\b" % name, body)
+        if not use or re.search(r"(?<![\w.])%s\s*=(?!=)" % name, body[:use.start()]):
+            continue
+        at = m.end() + use.start()
+        out.append(Finding(
+            "topic-new-value", line_of(text, at),
+            "`%s.newValue` in a rule triggered by a topic: a topic event's payload "
+            "is `%s.value`, and `newValue` - a type event's field - reads null."
+            % (alias.group(1), alias.group(1)),
+            line_text(text, at), note="NR-19"))
+    return out
+
+
 def rule_modifier_on_standalone(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     """Procedure modifiers are only accepted on SERVICE procedures.
 
@@ -1105,6 +1166,22 @@ def rule_missing_builtin(text: str, code: str, ctx: Dict[str, Any]) -> List[Find
             "the base64 builtin is `Encode.base64(...)`; this spelling fails to "
             "compile (DM-05 probed four of them).",
             line_text(text, m.start()), note="DM-05"))
+    # SC-A18, by probe: there is no `Object.keys`. Shipping code calls
+    # `Object.clone` 290 times and `Object.keys` never.
+    for m in re.finditer(r"(?<![\w.])Object\s*\.\s*keys\s*\(", code):
+        out.append(Finding(
+            "missing-builtin", line_of(text, m.start()),
+            "`Object.keys()` is not available in VAIL; a map's keys are "
+            "`x.keySet()`.", line_text(text, m.start()), note="SC-A18"))
+    # PS-03: `random()` and `random(n)` compile, then throw a cast exception
+    # when they run, and the handler dies before its PUBLISH. Shipping code
+    # calls `Math.random(min, max)` 127 times and a bare `random()` never.
+    for m in re.finditer(r"(?<![\w.])random\s*\(", code):
+        out.append(Finding(
+            "missing-builtin", line_of(text, m.start()),
+            "a bare `random()` compiles and throws when it runs, killing the "
+            "handler around it; use `Math.random(min, max)`.",
+            line_text(text, m.start()), note="PS-03"))
     return out
 
 
@@ -1234,6 +1311,37 @@ def rule_where_method_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Fi
             "use `WITH where = {...}` with $regex."
             % call.group(0).strip().rstrip("("),
             line_text(text, m.start()), note="NR-12"))
+    return out
+
+
+def rule_where_ternary(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
+    """A `?:` inside a WHERE clause stops the procedure being generated.
+
+    DF-02, from the Defense demo's defect log:
+
+        SELECT ONE assetId, name FROM Asset
+        WHERE assetType == (plat != null ? plat.assetType : "uas") AND ...
+
+    reported no vailErrors and emitted no error record. The whole procedure
+    failed service-procedure generation, and one of twelve agents produced
+    nothing for any event since import; only executing it directly showed
+    why. 2,488 WHERE clauses in shipping code carry no ternary. Hoist it into
+    a variable before the query.
+
+    Scoped to the rest of the line, as rule_where_method_call is.
+    """
+    out = []
+    for m in re.finditer(r"(?<![\w.])WHERE\b(?!\s*=)", code, re.I):
+        end = code.find("\n", m.end())
+        clause = code[m.end():end if end != -1 else len(code)]
+        if not re.search(r"\?(?![.?])[^\n]*:", clause):
+            continue
+        out.append(Finding(
+            "where-ternary", line_of(text, m.start()),
+            "a `?:` inside a WHERE clause: the procedure saves with no vailErrors "
+            "and then fails to generate, silently. Compute the value into a "
+            "variable before the query.",
+            line_text(text, m.start()), note="DF-02"))
     return out
 
 
@@ -1402,10 +1510,11 @@ RULES = [rule_package, rule_declared_name,
          rule_modifier_on_standalone, rule_instant_method,
          rule_missing_builtin,
          rule_exception_placeholder,
-         rule_where_method_call, rule_dollar_operator_collapse,
+         rule_where_method_call, rule_where_ternary, rule_dollar_operator_collapse,
          rule_dynamic_source,
          rule_missing_return_colon, rule_end_terminator, rule_public_modifier,
          rule_insert_object_literal, rule_when_alias,
+         rule_rule_name_dot, rule_topic_new_value,
          # 1.45, from the asset-reusability corpus
          rule_unqualified_system_resource, rule_mcpserver_null]
 

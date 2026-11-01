@@ -5,22 +5,23 @@ What building on Vantiq through VIA has taught, each entry with the evidence tha
 | | total |
 |---|---|
 | recorded learnings | 239 |
-| enforced by a check | 93 |
-| convention only, cannot be checked | 43 |
-| not yet triaged | 102 |
+| enforced by a check | 104 |
+| convention only, cannot be checked | 89 |
+| operations: deployment, connectors, backups, tools | 45 |
+| not yet triaged | 0 |
 | disproved by later evidence | 1 |
 
 Every row has an id, and every id is an entry in `learnings/`, where its evidence and provenance are. Some titles claim more than the evidence bore out; [Corrections](#corrections) lists them, and [Recorded more than once](#recorded-more-than-once) groups the findings several sources reached independently.
 
 | prefix | from | entries | enforced |
 |---|---|---|---|
-| [`SC-`](learnings/VANTIQ-LEARNINGS-SC.md) | platform notes from building the Supply Chain flagship demo | 48 | 25 |
-| [`DF-`](learnings/VANTIQ-LEARNINGS-DF.md) | the Defense flagship demo's defect log | 24 | 4 |
+| [`SC-`](learnings/VANTIQ-LEARNINGS-SC.md) | platform notes from building the Supply Chain flagship demo | 48 | 28 |
+| [`DF-`](learnings/VANTIQ-LEARNINGS-DF.md) | the Defense flagship demo's defect log | 24 | 5 |
 | [`AR-`](learnings/VANTIQ-LEARNINGS-AR.md) | publishing five reusable assets through a catalog, on 1.45 | 16 | 16 |
 | [`DM-`](learnings/VANTIQ-LEARNINGS-DM.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 62 | 8 |
 | [`NC-`](learnings/VANTIQ-LEARNINGS-NC.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 11 | 8 |
-| [`NR-`](learnings/VANTIQ-LEARNINGS-NR.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 54 | 22 |
-| [`PS-`](learnings/VANTIQ-LEARNINGS-PS.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 24 | 10 |
+| [`NR-`](learnings/VANTIQ-LEARNINGS-NR.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 54 | 25 |
+| [`PS-`](learnings/VANTIQ-LEARNINGS-PS.md) | one developer's own Claude Code history, via EXTRACT-LEARNINGS.md | 24 | 14 |
 
 ## Enforced by a check
 
@@ -30,14 +31,17 @@ Every row has an id, and every id is an entry in `learnings/`, where its evidenc
 | SC-A02 | Reserved words: `update` and `rule` | `lint` | `reserved-var` |
 | SC-A03 | `update` is a reserved word in VAIL | `lint` | `reserved-var` |
 | SC-A04 | Procedures carry their own `vailErrors`, and the service does not aggregate them | `client` | `vail_errors, both levels` |
+| SC-A05 | Type definitions | `client` | `body_trap: a type's role, an index's keys` |
 | SC-A06 | VAIL has no `while` loop | `lint` | `while-loop` |
 | SC-A08 | `DELETE` requires a WHERE clause | `lint` | `delete-no-where` |
 | SC-A09 | `date()` compiles and returns a String | `lint` | `date-call` |
 | SC-A12 | `ars_dontExport` persists, so it has to be cleared as well as set | `publish` | `export policy follows the credential` |
 | SC-A16 | `system.scheduledevents`: required fields, and `interval` is milliseconds | `opscheck` | `required fields, interval in ms` |
+| SC-A18 | Date and object idioms | `lint` | `instant-method + missing-builtin` |
 | SC-18 | `sort()` takes a field NAME, not a closure | `lint` | `sort-closure` |
 | SC-19 | A map is a Groovy `LinkedHashMap`: `keySet()`, not `keys()` | `lint` | `map-keys` |
 | SC-20 | The in-block `return` trap has a second edge | `lint` | `indented-return` |
+| SC-22 | "Slow to load" was the client, not the backend, and the first measurement lied | `opscheck` | `three warm-up calls before timing` |
 | SC-23 | `overflow-x: auto` does not let a grid item shrink | `uilint` | `grid-min-width` |
 | SC-26 | A clean push does NOT mean the service compiles | `push` | `smoke` |
 | SC-30 | An idle browser tab was generating ~130,000 procedure calls a day | `opscheck` | `idle cost per day` |
@@ -51,6 +55,7 @@ Every row has an id, and every id is an entry in `learnings/`, where its evidenc
 | SC-44 | `vailErrors: null` on a procedure is not enough when the service declares an interface | `push` | `drift + vailErrors, both levels` |
 | SC-46 | Rewriting a panel with identical HTML is not free, and it leaks listeners | `uilint` | `setHTML guard, see the console` |
 | SC-47 | The interface trap is worse than SC-44 says: only execution proves it | `push` | `drift + smoke` |
+| DF-02 | One of the twelve agents was completely dead | `lint` | `where-ternary` |
 | DF-03 | The UI was pointed at the namespace it was imported from | `uilint` | `hardcoded-endpoint` |
 | DF-09 | Every approval decision in the UI was silently refused | `uilint` | `swallowed-refusal` |
 | DF-19 | The console was cutting off up to 40% of its own width, silently | `uilint` | `grid-min-width` |
@@ -98,22 +103,29 @@ Every row has an id, and every id is an entry in `learnings/`, where its evidenc
 | NR-12 | `.contains()` inside a `WHERE` clause is bound as a procedure reference, not a String method | `lint` | `where-method-call` |
 | NR-17 | An unqualified system service name inside a packaged file resolves into that package, and the… | `lint` | `unimported-system-service` |
 | NR-18 | An unqualified topic path in packaged VAIL is prefixed with the file's package, so publisher and… | `lint` | `unimported-topic` |
+| NR-19 | A topic event carries its payload in `event.value`; `event.newValue` is only on type events | `lint` | `topic-new-value` |
 | NR-20 | A `PUBLISH ... TO TOPIC` from VAIL did not reach a WebSocket subscriber, while a REST publish to… | `uilint` | `topic-subscription` |
 | NR-22 | Two `$` operator keys in one VAIL object literal collapse to the last key | `lint` | `dollar-operator-collapse` |
 | NR-23 | A service with an explicit interface does not expose a new procedure until it is added to the… | `push` | `drift + vailErrors, both levels` |
 | NR-24 | An explicit service interface pins parameter names; renaming a procedure parameter breaks the… | `push` | `drift + vailErrors, both levels` |
+| NR-29 | The `secrets` resource takes its value in a field named `secret`, and never returns it on read | `client` | `body_trap: `secret`, not `value`` |
 | NR-30 | System resource REST paths take no `system.` prefix; the error says `system.system.<name>` | `client` | `_path_trap, system. prefix` |
 | NR-33 | "Not found" is HTTP 400 with an error code, not 404 | `client` | `is_not_found` |
 | NR-35 | The documented `/documents/<name>/content` endpoint returns 400 for an existing document… | `client` | `document() uses /docs/` |
 | NR-36 | PUT of a GET result fails on `_id` unless server-managed fields are stripped | `client` | `strip_server_fields` |
 | NR-38 | REST create bodies for scheduled events, LLMs and rules differ from the obvious shape; `source` on… | `opscheck` | `scheduled_faults` |
+| NR-40 | An access token is bound to the namespace it was minted in and nothing re-scopes it | `client` | `namespace() / assert_namespace` |
 | NR-48 | Re-saving everything listed by `/resources/procedures` creates namespace-local copies of… | `client` | `procedures() filters ars_namespace` |
 | NR-51 | A CLI profile's `namespace =` line can disagree with the namespace its token authenticates to | `client` | `namespace() / assert_namespace` |
+| PS-01 | VAIL rule resource names cannot contain a dot | `lint` | `rule-name-dot` |
 | PS-02 | A `package` line in a topic-triggered rule corrupts the event-binding path | `lint` | `rule-topic-package` |
+| PS-03 | `random()` throws at runtime in this namespace and silently kills the enclosing handler | `lint` | `missing-builtin` |
 | PS-04 | No `dateDiff` / `dateAdd` builtin; a bare call is silently package-qualified and fails at… | `lint` | `instant-method + missing-builtin` |
 | PS-05 | VAIL reserved words (`rule`, `state`) are rejected as variable/parameter names and lint does not… | `lint` | `reserved-var` |
+| PS-08 | A mid-procedure `return null` does not stop VAIL execution | `lint` | `indented-return` |
 | PS-09 | A Service with an explicit interface rejects any owned procedure that is not declared in that… | `push` | `drift + vailErrors, both levels` |
 | PS-10 | Service interface says a param is `required: true` but the VAIL source omits the `Required` keyword… | `push` | `vailErrors, service level; drift does not compare Required` |
+| PS-11 | An INBOUND service event type with no implementing resource is an ERROR, not a warning | `push` | `vailErrors, service level` |
 | PS-13 | A `private` service procedure rejects a direct external `execute` | `lint` | `private-cross-service` |
 | PS-14 | A ScheduledEvent cannot publish to a `/services/<svc>/<event>` path | `opscheck` | `scheduled_faults` |
 | PS-15 | A Service-Builder scheduled procedure's interval must be an even multiple of 60,000 ms | `opscheck` | `service_schedule_faults` |
@@ -131,20 +143,46 @@ These cannot be detected statically. They belong in the scaffold, in review, or 
 | SC-A11 | Retrieval needs a confidence floor, and so does keyword matching | retrieval needs a floor |
 | SC-A13 | Visibility must never depend on an animation | state, not animation |
 | SC-A14 | Threshold state survives a reset, so the second demo run behaves differently | reset must clear derived state |
+| SC-A15 | An unreachable branch in a severity ladder | order a severity ladder so every rung can be reached |
+| SC-A17 | Math is available and exact | Math.exp, log, pow and sqrt are exact; use them |
+| SC-21 | Approval creation was not idempotent | key an approval on its subject, not on the pass that raised it |
 | SC-24 | Chart colours are computable, so compute them | validate contrast, do not eyeball |
 | SC-25 | `hidden` does nothing on a bare `<svg>` | svg needs display:none |
 | SC-27 | Read-then-insert dedup loses to concurrent agents | a unique index, not a read |
 | SC-28 | The UI felt slow because it re-asked, not because the server was slow | cache and diff before painting |
 | SC-29 | Concurrent mutations tore the store | serialise mutations |
+| SC-34 | The trim generalised to one sibling demo, not seven | tell a log from a fixture by creation-time spread, not row count |
+| SC-36 | The cheap fix for Logistics would have broken its agents | a refreshInterval is a cache TTL; read the code before tuning it |
 | SC-37 | A demo that stops itself, sized against the slowest heartbeat | watchdog sized to the slowest heartbeat |
 | SC-38 | Half the errors in the namespace were thrown by the error checker | do not let the checker be the top error |
+| SC-39 | The ping fix did not port. A demo that could not tick did. | port a fix only where its symptom is |
+| SC-41 | Where the 61,000 actually lives, and which levers are real | gating a scheduler stops its work, not its dispatches |
 | SC-45 | A semantic index cannot be repointed; it has to be replaced | replace, never update |
+| DF-01 | Approval workflow never functioned | a query on a property the type lacks throws only on the path that runs it; run every path |
+| DF-04 | Approvals carried no risk basis | carry the risk basis onto the approval |
+| DF-05 | A content field was repurposed as a security field | add a field; never repurpose one |
+| DF-06 | `upsertIncident` threw on a finding with no decision | write a link only when there is one to write |
+| DF-07 | Escalation fed back into its own acknowledgment window (the <deployment> load incident) | an escalation must not feed its own acknowledgment window |
+| DF-08 | The verification suite caught its own tamper tool lying | `replace()` takes a regex; strip a literal by position |
+| DF-10 | CCIR trip counters were unbounded | bound every list that is appended to |
+| DF-11 | The second question to Mission Command overwrote the first answer | a placeholder element needs its own id, and removing |
 | DF-13 | The race that survived its own fix | a race that survives its own fix |
+| DF-14 | The medical path was pointed at a unit that does not exist | seed what the code looks up |
 | DF-15 | Activity replay reproduces `uuid()`, and the obvious repair was wrong | replay must not reproduce uuid() |
+| DF-16 | The other half of the <deployment> load incident, found only after the audit store was cleared | size an acknowledgment window to the slowest answer |
+| DF-17 | A scenario that ran perfectly and demonstrated almost nothing | a scenario's event types must be ones an agent handles |
+| DF-18 | The audit replay guard needed a second layer | check-then-insert is not atomic; catch the duplicate as well |
 | DF-20 | Days of supply went negative | a derived measure must not go negative |
+| DF-21 | Two thirds of the collaboration record was one agent repeating itself | an agent must not repeat an identical message |
+| DF-23 | A collision test that skipped same-node pairs hid a collision | a test that skips a case hides it |
+| DF-24 | An expiry rendered with a function that measures the past | an expiry is time until, not time since |
 | DM-02 | A VAIL `SELECT count = count()` returns a one-row list, never a bare integer | a SELECT of count() is a one-row list |
+| DM-07 | "VAIL does not guarantee short-circuit evaluation of `\|\|`" - asserted in shipped code, never… | unverified: maintainers/probes.py settles it |
+| DM-09 | `Context` propagates unchanged into a called service procedure | a called procedure sees its caller's Context |
 | DM-10 | Service state variables on the deployed instance are plain typed properties set by direct… | confirm the version before using Concurrent.* |
 | DM-11 | A scheduled (timed-event) procedure that throws does nothing, silently - and uninitialized service… | initialise service state; wrap the tick in try/catch |
+| DM-12 | `Context.username()` is not a stable identifier - it returned a UUID on one check and the login… | resolve people by preferredUsername(); key on system.users._id |
+| DM-13 | `system.users` has no active/enabled field - a Vantiq account cannot be deactivated from VAIL at all | no account can be deactivated from VAIL |
 | DM-14 | The Python Connector wraps every script result in `pythonCallResults`; a procedure returning the… | unwrap pythonCallResults |
 | DM-35 | A Vantiq deploy pushes the source project over the target and deletes whatever the target has that… | a deploy deletes what the target has and the source does not |
 | DM-36 | A connector script goes live as a Vantiq document - `WITH script = "x.py"` names the document, and… | the connector script is a document, not a file on the host |
@@ -152,130 +190,95 @@ These cannot be detected statically. They belong in the scaffold, in review, or 
 | NC-03 | A multi-segment, package-qualified name in a `PROCEDURE` header can fail to parse even when the… | retry a PROCEDURE header with the short service name |
 | NC-06 | A Visual Event Handler's package/service name must be a compound (dotted) name — a plain… | a Visual Event Handler's package must be compound |
 | NC-10 | A subagent's listed MCP tool set is not proof those tools are actually callable in that invocation | restart before trusting a subagent's MCP tool list |
+| NR-04 | A chained String call inside a compound `&&` condition compiles, then fails at runtime with a… | split a chained call out of a compound condition |
+| NR-10 | A `$regex` literal inside `WITH where` throws a `GStringImpl` cast error at runtime, but a… | pass a `$regex` value straight from a String parameter |
+| NR-11 | `WITH where = {...}` accepts a raw query document, which is the only substring search VAIL has | substring search is `WITH where` and `$regex`; where-method-call's finding says so |
 | NR-13 | A bare procedure parameter inside `WHERE` is resolved against the queried type | alias a parameter before using it in WHERE |
 | NR-14 | `return` inside a `catch` block does not stop the statements after the `try` | gate on a flag; return does not exit |
 | NR-15 | `SELECT ONE` throws when more than one row matches; it is not "take the first" | SELECT ONE throws on 2+; use LIMIT = 1 |
+| NR-16 | `DELETE` with a filter that matches nothing throws `resource.not.found` | a DELETE that may match nothing throws; catch it |
+| NR-21 | `INSERT system.collaborations` from VAIL requires `results` and `collaborators`, and `UPDATE` needs… | a VAIL collaborations insert needs results and collaborators |
+| NR-25 | Creating a Visual Event Handler over REST takes POST, PUT, a service edit, and a second PUT before… | a Visual Event Handler takes POST, PUT, a service edit, PUT |
 | NR-26 | Querying a property marked `encrypted: true` returns zero rows with no error | an encrypted property cannot be queried at all |
 | NR-27 | Reading `system.tokens` no longer returns `accessToken`; only the insert response has it | mint a token at the point of use |
+| NR-28 | `expiresAt` on a `system.tokens` insert is not honoured | a token's expiresAt is not honoured; revoke it |
 | NR-31 | For `genaiflows` and `collaborationtypes`, POST stores the body but PUT is what compiles it | POST, then PUT the identical body, to compile it |
+| NR-32 | POST to an existing `mcpservers` name returns 200 and changes nothing | update an MCP server with PUT; a second POST changes nothing |
+| NR-34 | A document's stored name comes from the multipart filename, not the `name` field | a document's name comes from the multipart filename |
+| NR-37 | MCP server resources are exposed under a fixed `vantiq://` scheme, and the `mcpservers` REST shape… | copy an MCP server's shape from a working one |
+| NR-39 | PUT on an `llms` resource merges `config` instead of replacing it | PUT on an LLM merges `config`; remove a key explicitly |
 | NR-41 | A Python connector reply sent from a background task races the connector's default echo and is… | pass the correlation id in; do not reply |
 | NR-42 | GenAI flow CodeBlock Python passes compile and fails at runtime under RestrictedPython | run a GenAI flow once before calling it done |
 | NR-43 | The `genaiflows` payload uses `assembly`, `children[]`, `positions[taskKey]` and a `subassemblies`… | export a live instance; do not extrapolate |
+| NR-44 | `Optional`, `Repeat` and `SemanticIndexWithCompression` throw a server NullPointerException when… | always send `subassemblies` on those three components |
+| NR-45 | Some GenAI component config properties are `unexposable` and cannot be targeted by Repeat, Assign… | some GenAI properties cannot be exposed or targeted |
+| NR-46 | A Visual Event Handler VAIL task needs config key `VAIL` and `useEventValue: true`, and… | a VEH VAIL task needs `VAIL` and useEventValue: true |
+| NR-47 | The typed `Procedure` component helper emits a shape the platform rejects | write the Procedure component's shape by hand |
 | NR-49 | Credit quotas are per Manager; raising `credit.default` does not unblock GenAI 429s | quotas are per Manager |
 | NR-50 | A misspelled quota key (`rates.streams`) is accepted and then breaks every later org read | copy quota keys from the default JSON exactly |
+| NR-52 | `Context.serverUri()` came back without a trailing slash on one deployment | normalise serverUri() before joining a path to it |
+| NR-54 | Deleting a resource in the git export before deleting it in the namespace brings it back on the… | delete in the namespace before deleting in the export |
 | PS-06 | `createProcedure`/`createRule` built-in lint: `single-quotes-invalid` and `var-scoping-in-if` are… | the platform lint gate has known false positives |
+| PS-07 | `no sleep()`, `no array.remove(0)` in VAIL | unverified: maintainers/probes.py settles it |
 | PS-12 | A rule cannot `PUBLISH` to a service OUTBOUND event; `PUBLISH ... TO SERVICE EVENT` is inbound-only | fan out on a Topic, not an outbound service event |
 | PS-17 | Deleting/fetching a record by resource id requires the Mongo `_id`, not your `naturalKey` | address records by _id, not your natural key |
 | PS-18 | This namespace has no data-generator Source implementation type | no data-generator sourceimpl; fake the feed |
+| PS-19 | `rulesSuppressed` defaults on for new types, which kills the type-CRUD live-update path | set rulesSuppressed: false on a type a rule or screen watches |
 | PS-20 | `mcp__vantiq-agentic__executeProcedure` with an empty `service` string silently creates a stray… | never pass an empty `service` to executeProcedure |
 | PS-23 | A VAIL wrapper around a GenAI procedure defeats streaming | call the GenAI procedure directly or lose streaming |
+| PS-24 | Turning on the GenAI-Agent (A2A) checkbox auto-creates a *separate* dispatch LLM and an empty secret | the A2A checkbox creates an LLM and an empty secret; configure both |
 
-## Not yet triaged
+## Operations
 
-Recorded, but nobody has decided whether it is checkable. This list existing is the point: it shrinks or it explains itself.
+How the platform behaves when it is deployed, connected, backed up or driven by its tools. Real, and recorded with evidence, but nothing in a project or a namespace shows it, so no check of either can. Read these before doing the thing they name.
 
-- SC-A05 Type definitions
-- SC-A15 An unreachable branch in a severity ladder
-- SC-A17 Math is available and exact
-- SC-A18 Date and object idioms
-- SC-21 Approval creation was not idempotent
-- SC-22 "Slow to load" was the client, not the backend, and the first measurement lied
-- SC-34 The trim generalised to one sibling demo, not seven
-- SC-36 The cheap fix for Logistics would have broken its agents
-- SC-39 The ping fix did not port. A demo that could not tick did.
-- SC-41 Where the 61,000 actually lives, and which levers are real
-- DF-01 Approval workflow never functioned
-- DF-02 One of the twelve agents was completely dead
-- DF-04 Approvals carried no risk basis
-- DF-05 A content field was repurposed as a security field
-- DF-06 `upsertIncident` threw on a finding with no decision
-- DF-07 Escalation fed back into its own acknowledgment window (the <deployment> load incident)
-- DF-08 The verification suite caught its own tamper tool lying
-- DF-10 CCIR trip counters were unbounded
-- DF-11 The second question to Mission Command overwrote the first answer
-- DF-12 The error log, worked through end to end
-- DF-14 The medical path was pointed at a unit that does not exist
-- DF-16 The other half of the <deployment> load incident, found only after the audit store was cleared
-- DF-17 A scenario that ran perfectly and demonstrated almost nothing
-- DF-18 The audit replay guard needed a second layer
-- DF-21 Two thirds of the collaboration record was one agent repeating itself
-- DF-23 A collision test that skipped same-node pairs hid a collision
-- DF-24 An expiry rendered with a function that measures the past
-- DM-07 "VAIL does not guarantee short-circuit evaluation of `||`" - asserted in shipped code, never watched to fail
-- DM-09 `Context` propagates unchanged into a called service procedure
-- DM-12 `Context.username()` is not a stable identifier - it returned a UUID on one check and the login name on a…
-- DM-13 `system.users` has no active/enabled field - a Vantiq account cannot be deactivated from VAIL at all
-- DM-15 The connector JSON-encodes every script global on completion and silently skips the unencodable ones at DEBUG…
-- DM-17 Malformed JSON in a REST body gets a full Java stack trace back, with the exact line and column of the bad…
-- DM-19 The Python-connector SOURCE invocation key is `script` with a bare document name - not `code` with a path
-- DM-20 Access tokens are namespace-scoped, not source-scoped - the `sources =` line in server.config routes a…
-- DM-22 curl glob-expands `[` and `]`, so any Vantiq REST URL with `props=[...]` fails silently without `-g`
-- DM-23 The two Vantiq MCP servers document different product generations, and neither necessarily matches the…
-- DM-24 The MCP `whoami` puts the bearer token into the transcript, and the MCP has no from-disk document upload
-- DM-25 `readDocument` returns document content base64-encoded
-- DM-26 Executing a procedure against an extension source with no connector attached fails with "not recognized as an…
-- DM-27 A connector that fails authentication logs nothing but a repeating "is connecting" line - diagnose by…
-- DM-28 Deleting a token does not disturb an already-connected connector - and a dead token produces a container that…
-- DM-29 A connector with a bad credential crash-loops forever, silently - it does not park, back off, or alert
-- DM-30 A stale connector session can block the new one from claiming the source - CONNECT_EXTENSION deactivation…
-- DM-31 The connector's server.config is baked into the image by COPY - editing it and restarting changes nothing…
-- DM-32 The Python connector leaks memory - a known Vantiq product defect; bouncing the container does not reclaim it
-- DM-33 Namespace invites are emailed by the installation's default EMAIL source, which you may not control - and a…
-- DM-34 Two connectors presenting the same source's credentials both attach, and Vantiq distributes calls across them…
-- DM-38 k8sdeploy_tools refuses to run unless targetCluster is a git repo with a fetchable origin, and `-Pcluster`…
-- DM-39 `configureVantiqSystem` recreates the targetCluster directory, destroying any git setup done before it
-- DM-40 The `provider` value drives StorageClass creation; there is no `openshift` provider and `other` has no…
-- DM-41 Gradle injects `storageClass: vantiq-sc` into the helm values, and `encryptVolumes=false` does not stop it
-- DM-42 The Vantiq chart's `mongo-available` init container uses an unqualified `mongo` image, which RHEL shortname…
-- DM-43 Every `deployVantiq` (helm upgrade) silently reverts the init-container image patch
-- DM-44 The Vantiq pod mounts a `dbbackup-creds` secret even when backup is disabled
-- DM-45 The shared chart pins a bitnami mongodb-exporter tag that no longer exists on Docker Hub
-- DM-46 Vantiq's OpenShift SCC needs are broader than `anyuid`, and pods admitted before a grant keep their old SCC
-- DM-47 The license is bound to an FQDN audience; changing the ingress domain to fix a derived URL crashes the server
-- DM-48 The k8sworker's bundled fabric8 client (6.7.1) cannot parse the Kubernetes 1.34 `/version` response and dies…
-- DM-49 The k8sworker's `vantiq-worker` token secret is not created by the deploy
-- DM-50 Vantiq 1.43.x will not start without an AI-assistant secret even when AI features are unused - and the log…
-- DM-51 There is no direct upgrade path 1.40.10 -> 1.43.17; the schema migrator is missing intermediate steps
-- DM-52 Gradle reads a snapshot kubeconfig at `targetCluster/kubeconfig`, so an `oc login` refresh never reaches it
-- DM-53 k8sdeploy_tools creates only Ingress resources, never OpenShift Routes; the InfluxDB databases are likewise…
-- DM-54 `generateSecrets` reports BUILD SUCCESSFUL even when secrets were not created or applied
-- DM-55 Admin credentials on a fresh install live in MongoDB, not in anything the tooling hands you - and on 1.43 the…
-- DM-56 A custom connector source type depends on a `sourceimpls` resource that is namespace-local and that subset…
-- DM-57 presetValues are delivered by text substitution into the script, so a preset key that is also an ordinary…
-- DM-58 The connector executes exactly one substituted script; it cannot open or exec a sibling document, and the…
-- DM-59 An unhandled Python exception in a connector script surfaces on the calling VAIL procedure as HTTP 400…
-- DM-60 A long-running connector script times out when invoked from a Vantiq procedure (~30 s observed)
-- DM-61 The Vantiq mongo backup export can emit every document of a type roughly twice; raw row counts are ~2x the…
-- DM-62 A Vantiq complete backup contains TWO same-named JSON files per type - the type schema and the data - at…
-- NR-04 A chained String call inside a compound `&&` condition compiles, then fails at runtime with a Groovy syntax…
-- NR-10 A `$regex` literal inside `WITH where` throws a `GStringImpl` cast error at runtime, but a parameter value…
-- NR-11 `WITH where = {...}` accepts a raw query document, which is the only substring search VAIL has
-- NR-16 `DELETE` with a filter that matches nothing throws `resource.not.found`
-- NR-19 A topic event carries its payload in `event.value`; `event.newValue` is only on type events
-- NR-21 `INSERT system.collaborations` from VAIL requires `results` and `collaborators`, and `UPDATE` needs `id`…
-- NR-25 Creating a Visual Event Handler over REST takes POST, PUT, a service edit, and a second PUT before it leaves…
-- NR-28 `expiresAt` on a `system.tokens` insert is not honoured
-- NR-29 The `secrets` resource takes its value in a field named `secret`, and never returns it on read
-- NR-32 POST to an existing `mcpservers` name returns 200 and changes nothing
-- NR-34 A document's stored name comes from the multipart filename, not the `name` field
-- NR-37 MCP server resources are exposed under a fixed `vantiq://` scheme, and the `mcpservers` REST shape is…
-- NR-39 PUT on an `llms` resource merges `config` instead of replacing it
-- NR-40 An access token is bound to the namespace it was minted in and nothing re-scopes it
-- NR-44 `Optional`, `Repeat` and `SemanticIndexWithCompression` throw a server NullPointerException when…
-- NR-45 Some GenAI component config properties are `unexposable` and cannot be targeted by Repeat, Assign or…
-- NR-46 A Visual Event Handler VAIL task needs config key `VAIL` and `useEventValue: true`, and `SaveToType` rejects…
-- NR-47 The typed `Procedure` component helper emits a shape the platform rejects
-- NR-52 `Context.serverUri()` came back without a trailing slash on one deployment
-- NR-53 A Deployment fails with `No such property: resourceType for class: java.lang.String` on every retry
-- NR-54 Deleting a resource in the git export before deleting it in the namespace brings it back on the next export
-- PS-01 VAIL rule resource names cannot contain a dot
-- PS-03 `random()` throws at runtime in this namespace and silently kills the enclosing handler
-- PS-07 `no sleep()`, `no array.remove(0)` in VAIL
-- PS-08 A mid-procedure `return null` does not stop VAIL execution
-- PS-11 An INBOUND service event type with no implementing resource is an ERROR, not a warning
-- PS-19 `rulesSuppressed` defaults on for new types, which kills the type-CRUD live-update path
-- PS-21 `mcp__vantiq-help__validateVAIL` is not available inside the Vantiq agentic MCP session
-- PS-24 Turning on the GenAI-Agent (A2A) checkbox auto-creates a *separate* dispatch LLM and an empty secret
+| id | Learning | Area |
+|---|---|---|
+| DF-12 | The error log, worked through end to end | runtime errors are in `logs`; `audits` holds CRUD and quota |
+| DM-15 | The connector JSON-encodes every script global on completion and silently skips the unencodable… | Python connector |
+| DM-17 | Malformed JSON in a REST body gets a full Java stack trace back, with the exact line and column of… | REST errors |
+| DM-19 | The Python-connector SOURCE invocation key is `script` with a bare document name - not `code` with… | Python connector |
+| DM-20 | Access tokens are namespace-scoped, not source-scoped - the `sources =` line in server.config… | Python connector, tokens |
+| DM-22 | curl glob-expands `[` and `]`, so any Vantiq REST URL with `props=[...]` fails silently without `-g` | curl |
+| DM-23 | The two Vantiq MCP servers document different product generations, and neither necessarily matches… | the MCP servers |
+| DM-24 | The MCP `whoami` puts the bearer token into the transcript, and the MCP has no from-disk document… | the MCP servers |
+| DM-25 | `readDocument` returns document content base64-encoded | the MCP servers |
+| DM-26 | Executing a procedure against an extension source with no connector attached fails with "not… | Python connector |
+| DM-27 | A connector that fails authentication logs nothing but a repeating "is connecting" line - diagnose… | Python connector |
+| DM-28 | Deleting a token does not disturb an already-connected connector - and a dead token produces a… | Python connector, tokens |
+| DM-29 | A connector with a bad credential crash-loops forever, silently - it does not park, back off, or… | Python connector |
+| DM-30 | A stale connector session can block the new one from claiming the source - CONNECT_EXTENSION… | Python connector |
+| DM-31 | The connector's server.config is baked into the image by COPY - editing it and restarting changes… | Python connector |
+| DM-32 | The Python connector leaks memory - a known Vantiq product defect; bouncing the container does not… | Python connector |
+| DM-33 | Namespace invites are emailed by the installation's default EMAIL source, which you may not control… | namespace invites |
+| DM-34 | Two connectors presenting the same source's credentials both attach, and Vantiq distributes calls… | Python connector |
+| DM-38 | k8sdeploy_tools refuses to run unless targetCluster is a git repo with a fetchable origin, and… | Kubernetes deployment |
+| DM-39 | `configureVantiqSystem` recreates the targetCluster directory, destroying any git setup done before… | Kubernetes deployment |
+| DM-40 | The `provider` value drives StorageClass creation; there is no `openshift` provider and `other` has… | Kubernetes deployment |
+| DM-41 | Gradle injects `storageClass: vantiq-sc` into the helm values, and `encryptVolumes=false` does not… | Kubernetes deployment |
+| DM-42 | The Vantiq chart's `mongo-available` init container uses an unqualified `mongo` image, which RHEL… | Kubernetes deployment |
+| DM-43 | Every `deployVantiq` (helm upgrade) silently reverts the init-container image patch | Kubernetes deployment |
+| DM-44 | The Vantiq pod mounts a `dbbackup-creds` secret even when backup is disabled | Kubernetes deployment |
+| DM-45 | The shared chart pins a bitnami mongodb-exporter tag that no longer exists on Docker Hub | Kubernetes deployment |
+| DM-46 | Vantiq's OpenShift SCC needs are broader than `anyuid`, and pods admitted before a grant keep their… | Kubernetes deployment |
+| DM-47 | The license is bound to an FQDN audience; changing the ingress domain to fix a derived URL crashes… | Kubernetes deployment, licence |
+| DM-48 | The k8sworker's bundled fabric8 client (6.7.1) cannot parse the Kubernetes 1.34 `/version` response… | Kubernetes deployment |
+| DM-49 | The k8sworker's `vantiq-worker` token secret is not created by the deploy | Kubernetes deployment |
+| DM-50 | Vantiq 1.43.x will not start without an AI-assistant secret even when AI features are unused - and… | Kubernetes deployment |
+| DM-51 | There is no direct upgrade path 1.40.10 -> 1.43.17; the schema migrator is missing intermediate… | upgrades |
+| DM-52 | Gradle reads a snapshot kubeconfig at `targetCluster/kubeconfig`, so an `oc login` refresh never… | Kubernetes deployment |
+| DM-53 | k8sdeploy_tools creates only Ingress resources, never OpenShift Routes; the InfluxDB databases are… | Kubernetes deployment |
+| DM-54 | `generateSecrets` reports BUILD SUCCESSFUL even when secrets were not created or applied | Kubernetes deployment |
+| DM-55 | Admin credentials on a fresh install live in MongoDB, not in anything the tooling hands you - and… | Kubernetes deployment |
+| DM-56 | A custom connector source type depends on a `sourceimpls` resource that is namespace-local and that… | Python connector, export |
+| DM-57 | presetValues are delivered by text substitution into the script, so a preset key that is also an… | Python connector |
+| DM-58 | The connector executes exactly one substituted script; it cannot open or exec a sibling document… | Python connector |
+| DM-59 | An unhandled Python exception in a connector script surfaces on the calling VAIL procedure as HTTP… | Python connector |
+| DM-60 | A long-running connector script times out when invoked from a Vantiq procedure (~30 s observed) | Python connector |
+| DM-61 | The Vantiq mongo backup export can emit every document of a type roughly twice; raw row counts are… | backups |
+| DM-62 | A Vantiq complete backup contains TWO same-named JSON files per type - the type schema and the data… | backups |
+| NR-53 | A Deployment fails with `No such property: resourceType for class: java.lang.String` on every retry | Deployments |
+| PS-21 | `mcp__vantiq-help__validateVAIL` is not available inside the Vantiq agentic MCP session | the MCP servers |
 
 ## Corrections
 

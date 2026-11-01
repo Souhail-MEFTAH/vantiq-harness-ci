@@ -187,8 +187,9 @@ open an issue.
 ## `NOTES.md` and `learnings/`
 
 [`NOTES.md`](NOTES.md) indexes every recorded platform behaviour by id, says
-which ones a check enforces, which are conventions no check can see, and which
-nobody has triaged yet - honestly, rather than implying coverage. It is the
+which ones a check enforces, which are conventions no check can see, which are
+about operating the platform rather than building on it, and which nobody has
+triaged yet - honestly, rather than implying coverage. It is the
 highest value per minute in the repository and costs one browser tab: most of
 what it records is not something a linter can catch.
 
@@ -269,13 +270,17 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   has to create. It is `maintainers/install_check.py`, which has not yet run
   against a real author and consumer pair, so it is not part of `vq.py`.
 - `opscheck` measures. It does not tune; the levers are a judgement call.
-- Of the recorded behaviours, about two thirds have no check: conventions no
-  static check can see, and entries not yet triaged. `NOTES.md` counts both.
+- Of the 239 recorded behaviours, 104 have a check. The rest are conventions
+  no static check can see, and operations knowledge - deploying, connecting,
+  backing up - that nothing in a project shows. `NOTES.md` counts each.
 
 **Verified, and not.** The self-test and the maintainer tests pass, and every
 lint rule has been swept against 1,764 `.vail` files from seven demos and 230
-from the 1.45 asset builds, as of 2026-10-25. The original rule set ran clean
-against three live namespaces it did not own.
+from the 1.45 asset builds, as of 2026-10-25. The rules added since were swept
+on 2026-11-01 against 2,123 `.vail` files and 293 exported rules, from the same
+demos and thirteen asset folders, and each is added only because shipping code
+never does what it flags. The original rule set ran clean against three live
+namespaces it did not own.
 
 On 2026-10-25, against a 1.45 pre-release namespace on test.vantiq.com, read
 only:

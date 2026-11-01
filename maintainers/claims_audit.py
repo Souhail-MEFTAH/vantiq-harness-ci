@@ -60,11 +60,12 @@ def entries():
 
 
 def classify(ident):
-    """(where, what) from the coverage map: enforced, convention, disproved or untriaged."""
+    """(where, what) from the coverage map: enforced, convention, operations,
+    disproved or untriaged."""
     where, what = notes_index.POOLED_COVERAGE.get(ident, (None, None))
     if where is None:
         return "untriaged", ""
-    if where in ("convention", "disproved"):
+    if where in notes_index.NOT_ENFORCED:
         return where, what or ""
     return "enforced", "%s: %s" % (where, what)
 
