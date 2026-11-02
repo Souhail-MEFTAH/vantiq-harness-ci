@@ -250,13 +250,18 @@ def main(argv=None):
     if not args.write:
         raise SystemExit("every probe writes to %s; pass --write to run them" % args.scratch)
 
-    c = Client(repo=args.project)
-    if args.expect_namespace:
-        c.assert_namespace(args.expect_namespace)
-    build = c.build() or {}
-    print("namespace %s, Vantiq %s, commit %s" % (c.namespace(), build.get("buildVersion"),
-                                                  (build.get("buildCommit") or "")[:7]))
-    if c.snapshot(args.scratch):
+    try:
+        c = Client(repo=args.project)
+        if args.expect_namespace:
+            c.assert_namespace(args.expect_namespace)
+        build = c.build() or {}
+        print("namespace %s, Vantiq %s, commit %s"
+              % (c.namespace(), build.get("buildVersion"),
+                 (build.get("buildCommit") or "")[:7]))
+        occupied = c.snapshot(args.scratch)
+    except VantiqError as exc:
+        raise SystemExit("stopping before any write: %s" % exc)
+    if occupied:
         raise SystemExit("%s is not empty; refusing to write there" % args.scratch)
     chosen = [(i, p) for i, p in PROBES if not args.only or i in args.only]
     undecided = 0
@@ -271,7 +276,11 @@ def main(argv=None):
                 print("\n%s  %s\n  %s\n  %s" % (ident, (probe.__doc__ or "").strip(),
                                                 verdict.upper(), observed))
         finally:
-            left = clean(c, args.scratch)
+            # The server going away mid-run must not hide what it wrote.
+            try:
+                left = clean(c, args.scratch)
+            except VantiqError as exc:
+                left = "could not be cleaned or read: %s" % exc
             print("\n%s" % ("nothing is left in %s" % args.scratch if not left
                             else "LEFT BEHIND in %s: %s" % (args.scratch, left)))
     return 1 if left or undecided else 0

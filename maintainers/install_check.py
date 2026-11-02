@@ -180,9 +180,14 @@ def main(argv=None):
                          % args.assembly)
     if args.publish and not (args.author and args.change_log):
         raise SystemExit("--publish needs --author and a --change-log")
-    consumer = connect(args.consumer, args.consumer_connection)
-    author = connect(args.author, args.author_connection) if args.publish else None
-    return run(consumer, author, args)
+    try:
+        consumer = connect(args.consumer, args.consumer_connection)
+        author = connect(args.author, args.author_connection) if args.publish else None
+        return run(consumer, author, args)
+    except VantiqError as exc:
+        # Past the refusals this may be after a publish or an install landed,
+        # so it does not claim that nothing was written.
+        raise SystemExit("stopped: %s" % exc)
 
 
 if __name__ == "__main__":

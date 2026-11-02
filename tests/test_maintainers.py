@@ -23,6 +23,8 @@ import mine_sessions  # noqa: E402
 import mutate  # noqa: E402
 import notes_index  # noqa: E402
 
+from vantiq_harness.client import VantiqError  # noqa: E402
+
 # Built at run time so this file never contains a token-shaped literal, which
 # test_no_credential_shaped_string_in_the_repository would rightly flag.
 URL_SAFE = "Ab3-dEf_Gh1jKl2-Mn3oPq4_Rs5tUv6-Wx7yZa8bC9d" + "="
@@ -150,6 +152,105 @@ def test_the_probes_refuse_to_run_without_write(tmp_path):
     except SystemExit as exc:
         said = str(exc)
     assert "--write" in said
+
+
+class _Unavailable(object):
+    """What test.vantiq.com was on 2026-11-02: every request answered 503."""
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def __getattr__(self, _name):
+        def fails(*_a, **_kw):
+            raise VantiqError("select types -> 503: No server is available")
+        return fails
+
+
+def test_the_probes_stop_cleanly_when_the_server_does_not_answer(tmp_path, monkeypatch):
+    import probes
+    monkeypatch.setattr(probes, "Client", _Unavailable)
+    lock = tmp_path / "lock"
+    try:
+        probes.main(["--project", ".", "--write", "--lock", str(lock)])
+        said = ""
+    except SystemExit as exc:
+        said = str(exc)
+    assert "before any write" in said and "503" in said
+    assert not lock.exists(), "took the lock with nothing to do"
+
+
+def test_the_probes_report_what_they_could_not_clean_up(capsys, monkeypatch):
+    import probes
+
+    class GoesAway(object):
+        def __init__(self, *a, **kw):
+            pass
+
+        def build(self):
+            return {}
+
+        def namespace(self):
+            return "Scratch"
+
+        def snapshot(self, _package):
+            return {}
+
+        def select_all(self, *_a, **_kw):
+            raise VantiqError("select procedures -> 503")
+
+    monkeypatch.setattr(probes, "Client", GoesAway)
+    monkeypatch.setattr(probes, "PROBES", [])
+    assert probes.main(["--project", ".", "--write"]) == 1
+    assert "LEFT BEHIND" in capsys.readouterr().out
+
+
+def test_each_probe_reads_the_platform_the_right_way_round():
+    """A verdict the wrong way round would record the opposite of what happened."""
+    import probes
+
+    class Answers(object):
+        def __init__(self, result):
+            self.result = result
+
+        def raw(self, *_a, **_kw):
+            return 200, {}
+
+        def vail_errors(self, _package):
+            return {}
+
+        def execute(self, _fqn):
+            if isinstance(self.result, Exception):
+                raise self.result
+            return self.result
+
+    failed = VantiqError("-> 400: Cannot invoke method trim() on null object")
+    for probe, result, verdict in [
+            (probes.probe_short_circuit, {"orGuard": True, "andGuard": False}, probes.FAILS),
+            (probes.probe_short_circuit, failed, probes.HOLDS),
+            (probes.probe_sleep, True, probes.FAILS),
+            (probes.probe_sleep, failed, probes.HOLDS),
+            (probes.probe_remove_head, ["y", "z"], probes.FAILS),
+            (probes.probe_remove_head, ["x", "y", "z"], probes.UNDECIDED),
+            (probes.probe_random, 7, probes.FAILS),
+            (probes.probe_random, failed, probes.HOLDS),
+            (probes.probe_where_ternary, {"ran": True}, probes.FAILS),
+            (probes.probe_where_ternary, failed, probes.HOLDS),
+            (probes.probe_replace_regex, {"dot": "___", "cls": "x[]y"}, probes.HOLDS),
+            (probes.probe_replace_regex, {"dot": "a_b", "cls": "xy"}, probes.FAILS),
+            (probes.probe_replace_brace, "a(b", probes.FAILS),
+            (probes.probe_replace_brace, failed, probes.HOLDS)]:
+        assert probe(Answers(result), "com.scratch")[0] == verdict, (probe.__name__, result)
+
+
+def test_the_install_check_stops_cleanly_when_the_server_does_not_answer(monkeypatch):
+    import install_check
+    monkeypatch.setattr(install_check, "connect", _Unavailable)
+    try:
+        install_check.main(["--consumer", ".", "--assembly", "a", "--catalog", "c", "--write"])
+        said = ""
+    except SystemExit as exc:
+        said = str(exc)
+    assert "stopped" in said and "503" in said
 
 
 def test_the_hook_trial_refuses_to_run_without_write(tmp_path):
