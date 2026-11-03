@@ -319,11 +319,18 @@ def rule_date_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     # The mistake is `date("2026-08-12T06:00:00Z")` used where toDate belongs,
     # so the signature is: one argument, and it is a string.
     for m in re.finditer(r"(?<![\w.])date\s*\(\s*\)", code):
+        # In `code` a string argument is blanked, so `date("...")` looks empty
+        # here too, and one defect was reported twice. The raw text decides.
+        if not re.fullmatch(r"date\s*\(\s*\)", text[m.start():m.end()]):
+            continue
         out.append(Finding("date-call", line_of(text, m.start()),
                            "`date()` returns a String; the parser is `toDate()`.",
                            line_text(text, m.start()), note="SC-A09"))
     for m in re.finditer(r"(?<![\w.])date\s*\(", text):
-        # the raw text here, because the argument being a STRING is the signal
+        # the raw text here, because the argument being a STRING is the signal;
+        # but only where `code` still has it, or a comment's example fires.
+        if code[m.start()] != "d":
+            continue
         j = m.end()
         depth, arg = 1, []
         while j < len(text) and depth:

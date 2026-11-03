@@ -267,6 +267,13 @@ return elapsed
 """, "date-call", False))
 
 
+CASES.append(("date() in a comment is not a call", """
+// not date("2026-08-12T06:00:00Z"), which returns a String
+var d = toDate("2026-08-12T06:00:00Z")
+return d
+""", "date-call", False))
+
+
 CASES.append(("a ternary branch is not an object key", """
 var row = {
     dealerName: dealer == null ? null : dealer.name,
@@ -928,6 +935,11 @@ def blanking_cases():
     out.append(("an unterminated /* blanks to the end, keeping length and lines",
                 "var a = 1" in b5 and "while" not in b5 and len(b5) == len(open_ended)
                 and b5.count("\n") == open_ended.count("\n")))
+    # Blanking empties a string argument, so `date("...")` read as `date()` too.
+    once = [f for f in check_text(HEAD + 'var d = date("2026-08-12T06:00:00Z")\nreturn d\n')
+            if f.rule == "date-call"]
+    out.append(("one `date(\"...\")` is one finding, though blanked it looks like `date()`",
+                len(once) == 1))
     return out
 
 

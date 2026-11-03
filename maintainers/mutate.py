@@ -206,6 +206,11 @@ CATALOGUE = {
          "    if False:\n        # It went on with None, and the package filter raised a TypeError.\n"),
         ("a --json document has no schema version", CLI,
          "json.dumps(dict(doc, schema=JSON_SCHEMA),", "json.dumps(dict(doc),"),
+        ("date(\"...\") is reported twice", "vantiq_harness/lint.py",
+         '        if not re.fullmatch(r"date\\s*\\(\\s*\\)", text[m.start():m.end()]):\n'
+         "            continue\n", ""),
+        ("date(\"...\") in a comment is reported", "vantiq_harness/lint.py",
+         '        if code[m.start()] != "d":\n            continue\n', ""),
         ("check --json gains a field the README does not list", CLI,
          "linted=len(linted), clean=bool(linted) and not counts,",
          "linted=len(linted), clean=bool(linted) and not counts, extra=1,"),
