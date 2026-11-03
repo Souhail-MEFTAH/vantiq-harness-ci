@@ -93,7 +93,7 @@ def _where(c: Client) -> Dict[str, Any]:
 # The version of every --json document's shape, in its `schema` field. Adding a
 # field leaves it alone; renaming or removing one, or changing what one means,
 # raises it, so a pipeline that reads these can refuse a shape it does not know.
-# The fields are listed in the README, and a test holds the two together.
+# The fields are listed in docs/commands.md, and a test holds the two together.
 JSON_SCHEMA = 1
 
 
@@ -593,7 +593,8 @@ def cmd_install(project: str) -> int:
 
 
 def cmd_package(dest: str) -> int:
-    """A standalone copy for someone without git: the shipped files and the README.
+    """A standalone copy for someone without git: the shipped files, the README,
+    and the documents a reader of it is sent to.
 
     The maintainer tools stay behind. `notes_index.py` rebuilds NOTES.md and
     `mine_sessions.py` drafts learnings from a contributor's own transcripts;
@@ -601,10 +602,17 @@ def cmd_package(dest: str) -> int:
     """
     import shutil
     copied, _removed = _copy_harness(dest)
-    readme = os.path.join(ROOT, "README.md")
-    if os.path.exists(readme):
-        shutil.copy2(readme, os.path.join(dest, "README.md"))
-        copied += 1
+    for fn in ("README.md", "SECURITY.md"):
+        src = os.path.join(ROOT, fn)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(dest, fn))
+            copied += 1
+    docs = os.path.join(ROOT, "docs")
+    if os.path.isdir(docs):
+        os.makedirs(os.path.join(dest, "docs"), exist_ok=True)
+        for fn in sorted(os.listdir(docs)):
+            shutil.copy2(os.path.join(docs, fn), os.path.join(dest, "docs", fn))
+            copied += 1
     print("packaged %d files into %s" % (copied, dest))
     print("")
     print("for the recipient:")

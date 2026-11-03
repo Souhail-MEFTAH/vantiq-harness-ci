@@ -46,8 +46,12 @@ placeholder forms and is not listed above.
   release into one initial commit.
 - **Licence.** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file, as
   decided for this release. It needs Vantiq's legal sign-off.
-- **Version.** `vantiq_harness/__init__.py` says `1.0.0.dev0`, and the
-  `CHANGELOG.md` section is `[Unreleased]`. Set both when the release is cut.
+- **Version.** `vantiq_harness/__init__.py` says `1.0.0.dev0`, the `CHANGELOG.md`
+  section is `[Unreleased]`, and the README's status line says pre-release. Set all
+  three when the release is cut, and add a CI badge once the repository's URL is
+  final.
+- **Support.** The README invites issues and says nothing about what support Vantiq
+  offers. Say so in its status line if the answer is anything but best effort.
 - **PyPI** is a non-goal for now: `NOTES.md` and `learnings/` sit beside the
   package, not in it, and a vendored copy needs them.
 

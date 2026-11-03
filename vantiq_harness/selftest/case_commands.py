@@ -71,6 +71,11 @@ def copy_cases():
              reinstalled),
             ("`package` never deletes in a directory it does not own",
              io.open(os.path.join(pkg, "client.py"), encoding="utf-8").read() == "# theirs"),
+            ("a `package` copy from a checkout carries the documents its README links to",
+             not os.path.isdir(os.path.join(vq.ROOT, "docs"))
+             or all(os.path.exists(os.path.join(pkg, *f)) for f in (
+                 ("docs", "commands.md"), ("docs", "hooks.md"),
+                 ("docs", "verification.md"), ("SECURITY.md",)))),
             ("the vendored copy runs on its own (%s)" % run.stdout.strip()[:40],
              run.returncode == 0 and run.stdout.startswith("vantiq-harness ")),
             ("`package` refuses to copy into itself, and deletes nothing",
@@ -356,7 +361,7 @@ def command_cases():
         out.append(("hooks on in a project without the harness says to run init",
                     code == "exit" and "vq.py init" in text))
 
-        # The --json shape: versioned, and exactly what the README documents,
+        # The --json shape: versioned, and exactly what docs/commands.md documents,
         # so a pipeline built on it is not broken by a field nobody announced.
         import re as _re
         served["client"] = linted
@@ -372,9 +377,9 @@ def command_cases():
         out.append(("every --json document says its schema version (%s)"
                     % sorted(set(v[0] for v in emitted.values()), key=str),
                     all(v[0] == cli.JSON_SCHEMA == 1 for v in emitted.values())))
-        readme = os.path.join(cli.ROOT, "README.md")
-        if os.path.exists(readme):
-            table = io.open(readme, encoding="utf-8").read().split("Schema 1:", 1)[-1]
+        reference = os.path.join(cli.ROOT, "docs", "commands.md")
+        if os.path.exists(reference):
+            table = io.open(reference, encoding="utf-8").read().split("Schema 1:", 1)[-1]
             documented = {}
             for row in table.strip().split("\n\n")[0].splitlines()[2:]:
                 cells = [c.strip() for c in row.strip().strip("|").split("|")]
@@ -383,12 +388,12 @@ def command_cases():
             drift = sorted(k for k in emitted if k not in documented
                            or emitted[k][1] != documented[k][0]
                            or (emitted[k][2] and emitted[k][2] != documented[k][1]))
-            out.append(("each document has exactly the fields the README lists (drift: %s)"
+            out.append(("each document has exactly the fields docs/commands.md lists (drift: %s)"
                         % (", ".join(drift) or "none"),
                         not drift and set(documented) == set(emitted)))
         else:
-            out.append(("(the README is not in this copy; its field list is checked in the "
-                        "checkout)", True))
+            out.append(("(docs/commands.md is not in this copy; its field list is checked in "
+                        "the checkout)", True))
 
         # With no application package in the namespace, every command that
         # needs one says so. `ops` went on with None, and the package filter

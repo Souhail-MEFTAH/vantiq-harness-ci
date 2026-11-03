@@ -277,6 +277,80 @@ def test_the_python_floor_is_stated_once_everywhere():
     assert 'target-version = "py%s"' % floor.replace(".", "") in read("pyproject.toml")
 
 
+def _read(rel):
+    with io.open(os.path.join(ROOT, *rel.split("/")), encoding="utf-8") as fh:
+        return fh.read()
+
+
+# Every document a reader is sent to, and each other's links.
+DOCUMENTS = ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "HANDOVER.md", "SECURITY.md",
+             "docs/commands.md", "docs/hooks.md", "docs/verification.md", "learnings/README.md")
+
+
+def _anchors(text):
+    """The anchors GitHub makes from a document's headings."""
+    prose = re.sub(r"(?ms)^```.*?^```", "", text)
+    return set(re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-")
+               for h in re.findall(r"(?m)^#{1,6}\s+(.+)$", prose))
+
+
+def test_every_relative_link_in_the_documentation_resolves():
+    """The README sends its reader to other pages; a moved heading breaks that
+    with nothing to say so."""
+    broken = []
+    for rel in DOCUMENTS:
+        text = _read(rel)
+        prose = re.sub(r"`[^`\n]*`", "", re.sub(r"(?ms)^```.*?^```", "", text))
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", prose):
+            if re.match(r"[a-z]+:", target):
+                continue
+            path, _hash, anchor = target.partition("#")
+            base = os.path.dirname(os.path.join(ROOT, *rel.split("/")))
+            full = os.path.normpath(os.path.join(base, path)) if path else \
+                os.path.join(ROOT, *rel.split("/"))
+            if not os.path.exists(full):
+                broken.append("%s: %s" % (rel, target))
+            elif anchor and anchor not in _anchors(io.open(full, encoding="utf-8").read()):
+                broken.append("%s: %s (no such heading)" % (rel, target))
+    assert not broken, broken
+
+
+def test_the_readme_states_the_counts_notes_md_does():
+    _text, counts = notes_index.render()
+    recorded, enforced, convention, operations = counts[:4]
+    readme = " ".join(_read("README.md").split())
+    said = re.search(r"Of the (\d+) recorded behaviours, (\d+) have a check, (\d+) are "
+                     r"conventions[^,]*, and (\d+) are about operating", readme)
+    assert said, "the README no longer states the counts in the form this test reads"
+    assert tuple(int(n) for n in said.groups()) == (recorded, enforced, convention, operations)
+
+
+def test_the_readme_quotes_what_the_hook_actually_says():
+    """Its example is from a real session. If the hook's words change, so must it."""
+    hooks_source, readme = _read("vantiq_harness/hooks.py"), _read("README.md")
+    for template, quoted in [
+            ("vantiq-harness: the VIA %s reported success, and it does not compile.",
+             "vantiq-harness: the VIA upsert reported success, and it does not compile."),
+            ("  Fix this before building on it. Read back through %s.",
+             "  Fix this before building on it. Read back through VIA connection 'vantiq'")]:
+        assert template in hooks_source, template
+        assert quoted in readme, quoted
+
+
+def test_the_documentation_lists_every_command():
+    sys.path.insert(0, ROOT)
+    from vantiq_harness.cli import parser
+    commands = set(parser().commands)
+    reference = _read("docs/commands.md").split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+    assert set(re.findall(r"(?m)^### `(\w+)`$", reference)) == commands
+    table = _read("README.md").split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+    listed = set()
+    for row in re.findall(r"(?m)^\| (`.*?) \|", table):
+        listed.update(re.findall(r"(?:^|, )`(\w+)", row))
+    # `hook` is what the installed hooks run; nobody types it.
+    assert listed == commands - {"hook"}
+
+
 def test_every_placeholder_is_listed_in_the_handover():
     """A placeholder that nobody lists is one nobody fills in. Each file that
     carries one of the forms used for them must be named in HANDOVER.md."""

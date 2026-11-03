@@ -56,7 +56,7 @@ distribution.
   templates, `.editorconfig`, and `vq.py --version`.
 - `--json` on `check`, `health`, `asset` and `ui`: one JSON document, with the
   same exit status, for CI and other tools. Each carries `schema`, the version
-  of its shape, and the README lists every field; a test holds the two
+  of its shape, and `docs/commands.md` lists every field; a test holds the two
   together.
 - `vq.py <command> -h`. The command line is built on `argparse`; flags were
   parsed by hand, and an unknown one was refused by `push`, ignored by `ui`.
@@ -80,6 +80,11 @@ distribution.
 
 ### Changed
 
+- **Documentation:** the README is now what a new reader needs, in the order they
+  need it, with real output. The reference moved to `docs/`: the hooks, the
+  commands and their `--json` documents, and how the harness is verified. A
+  `package` copy carries them. Tests hold the links, the command tables, the
+  README's counts and its quoted hook message to what is true.
 - **License:** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file. Every
   copy the harness makes carries both.
 - **Layout:** the modules live in the `vantiq_harness` package, and a vendored

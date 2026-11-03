@@ -221,7 +221,7 @@ def push_cases():
         out.append(("run: an error the push fixed is named",
                     code == 0 and "fixed by this push: procedure/Svc.old" in text))
 
-        # The lint gate: README says push refuses to write if lint fails.
+        # The lint gate: the documentation says push refuses to write if lint fails.
         io.open(os.path.join(tree, "Svc", "loop.vail"), "w", encoding="utf-8").write(
             "package com.acme\n\nSTATELESS PROCEDURE Svc.loop(): Object\n\n"
             "var i = 0\nwhile (i < 3) {\n    i = i + 1\n}\nreturn i\n")

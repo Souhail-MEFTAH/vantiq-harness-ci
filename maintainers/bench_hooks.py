@@ -6,7 +6,7 @@
 
 Each hook is timed as Claude Code runs it: a fresh `python vq.py hook <mode>`
 process, the payload on stdin, reading real procedures. Medians, after one
-warm-up run. The figures in the README come from this.
+warm-up run. The figures in docs/hooks.md come from this.
 
 The hooks' state goes to a temporary folder, removed at the end.
 """
