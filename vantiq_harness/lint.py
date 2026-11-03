@@ -305,49 +305,55 @@ def rule_map_keys(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
     return out
 
 
-def rule_date_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
-    """`date(...)` compiles, pushes, reports no vailErrors, and returns a String.
+def _one_argument_at_most(code: str, start: int) -> bool:
+    """Whether the call whose `(` ends at `start` closes before a second argument.
 
-    The parser is `toDate(...)`. The wrong one surfaces much later as
+    Pass the BLANKED view, so a comma or a bracket inside a string is not one. A
+    call that never closes does not compile, and that is the platform's to report.
+    """
+    depth = 1
+    for j in range(start, len(code)):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if not depth:
+                return True
+        elif c == "," and depth == 1:
+            return False
+    return False
+
+
+def rule_date_call(text: str, code: str, ctx: Dict[str, Any]) -> List[Finding]:
+    """`date(x)` compiles, pushes, reports no vailErrors, and returns no date.
+
+    Given a string, literal or variable, it returns the String; given a date, a
+    `java.lang.Class`; given nothing, null (1.45.0-SNAPSHOT, commit df21f4c). The
+    parser is `toDate(...)`. The wrong one surfaces much later as
     "No signature of method: java.lang.String.toEpochMilli()", thrown from a
     different procedure than the one containing the bug.
     """
     out = []
-    # Only the single-argument form. `date(now(), "date", "epochMilliseconds")`
-    # is a real three-argument VAIL function, and matching a bare `date(`
-    # flagged it twelve times in one unseen codebase, every one of them correct.
-    # The mistake is `date("2026-08-12T06:00:00Z")` used where toDate belongs,
-    # so the signature is: one argument, and it is a string.
-    for m in re.finditer(r"(?<![\w.])date\s*\(\s*\)", code):
-        # In `code` a string argument is blanked, so `date("...")` looks empty
-        # here too, and one defect was reported twice. The raw text decides.
-        if not re.fullmatch(r"date\s*\(\s*\)", text[m.start():m.end()]):
+    header = SIG.search(code)
+    # Only with no argument or one. `date(now(), "date", "epochMilliseconds")` is
+    # the real function, and matching a bare `date(` flagged it twelve times in one
+    # unseen codebase, every one of them correct. What the argument holds cannot be
+    # known here, and need not be: the SC-A09 probe in maintainers/probes.py found
+    # no single argument that comes back a date. Two arguments are undocumented
+    # too, but nobody has seen what they do, so they stay quiet.
+    for m in re.finditer(r"(?<![\w.])date\s*\(", code):
+        # `PROCEDURE date(when String)` declares one, and calls nothing.
+        if header and header.end() == m.end():
+            continue
+        if not _one_argument_at_most(code, m.end()):
             continue
         out.append(Finding("date-call", line_of(text, m.start()),
-                           "`date()` returns a String; the parser is `toDate()`.",
+                           "`date()` needs a value and two representations. With one "
+                           "argument or none it returns no date (a String, given a "
+                           "string) and fails much later somewhere else; the parser "
+                           "is `toDate()`.",
                            line_text(text, m.start()), note="SC-A09"))
-    for m in re.finditer(r"(?<![\w.])date\s*\(", text):
-        # the raw text here, because the argument being a STRING is the signal;
-        # but only where `code` still has it, or a comment's example fires.
-        if code[m.start()] != "d":
-            continue
-        j = m.end()
-        depth, arg = 1, []
-        while j < len(text) and depth:
-            if text[j] == "(":
-                depth += 1
-            elif text[j] == ")":
-                depth -= 1
-                if not depth:
-                    break
-            arg.append(text[j])
-            j += 1
-        a = "".join(arg).strip()
-        if a.startswith(("\"", "'")) and "," not in a:
-            out.append(Finding("date-call", line_of(text, m.start()),
-                               "`date(<string>)` returns a String and fails much later "
-                               "somewhere else; the parser is `toDate()`.",
-                               line_text(text, m.start()), note="SC-A09"))
     return out
 
 

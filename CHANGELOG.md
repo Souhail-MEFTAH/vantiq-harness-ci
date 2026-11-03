@@ -136,7 +136,11 @@ distribution.
 ### Fixed
 
 - `date-call` reported `date("...")` twice, because blanking the string made it
-  look like an empty `date()` as well, and fired on an example in a comment.
+  look like an empty `date()` as well, and fired on an example in a comment. It
+  now flags any single argument, not only a string literal: probed, none came
+  back a date (SC-A09). It counts
+  arguments so that a comma or a bracket inside a string or a nested call cannot
+  hide one: `date("August 12, 2026")` went unreported.
 - Piped on Windows, output is cp1252, and a command printing server text
   outside it - a compile error quoting a `✓` - crashed with UnicodeEncodeError.
   Such characters are written as escapes.

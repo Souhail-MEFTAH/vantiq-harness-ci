@@ -274,6 +274,102 @@ return d
 """, "date-call", False))
 
 
+CASES.append(("date() in a comment inside an open call is not a call", """
+var d = pick(
+    // not date(when), which returns a String
+    toDate(when)
+)
+return d
+""", "date-call", False))
+
+
+CASES.append(("date() with a string first is the documented parse", """
+var d = date("2022-05-08T10:00:00.000Z", "ISO", "date")
+return d
+""", "date-call", False))
+
+
+CASES.append(("date() whose first argument is a call with commas", """
+var d = date(pick(a, b), "date", "ISO")
+return d
+""", "date-call", False))
+
+
+CASES.append(("date() with two arguments: undocumented, unobserved", """
+var d = date(when, "ISO")
+return d
+""", "date-call", False))
+
+
+CASES.append(("date(...) inside a string is not a call", """
+var hint = "use date(x)"
+return hint
+""", "date-call", False))
+
+
+CASES.append(("a method called date is not the builtin", """
+var d = row.date(when)
+return d
+""", "date-call", False))
+
+
+CASES.append(("a procedure named date declares, and calls nothing", """
+return when
+""", "date-call", False, "date",
+    "package com.atlas.health\n\nPROCEDURE date(when String): Object\n\n"))
+
+
+CASES.append(("date() with no argument", """
+var d = date()
+return d
+""", "date-call", True))
+
+
+CASES.append(("date(x) with a field, the same mistake with no literal", """
+var d = date(order.dueAt)
+return d
+""", "date-call", True))
+
+
+CASES.append(("date(x) across lines", """
+var d = date(
+    order.dueAt
+)
+return d
+""", "date-call", True))
+
+
+CASES.append(("date(x) of a call with commas is still one argument", """
+var d = date(pick(a, b))
+return d
+""", "date-call", True))
+
+
+CASES.append(("date(x) of a list is still one argument", """
+var d = date([a, b])
+return d
+""", "date-call", True))
+
+
+CASES.append(("date(x) of a map is still one argument", """
+var d = date({at: a, by: b})
+return d
+""", "date-call", True))
+
+
+CASES.append(("a comma inside date()'s string is not a second argument", """
+var d = date("August 12, 2026")
+return d
+""", "date-call", True))
+
+
+CASES.append(("a bracket inside date()'s string does not hide the close", """
+var d = date("(")
+var other = pick(a, b)
+return d
+""", "date-call", True))
+
+
 CASES.append(("a ternary branch is not an object key", """
 var row = {
     dealerName: dealer == null ? null : dealer.name,
