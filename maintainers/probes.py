@@ -218,11 +218,37 @@ def probe_topic_event(c, pkg, wait=20):
     return FAILS if row.get("hasNewValue") else UNDECIDED, "the rule recorded %r" % (row,)
 
 
+def probe_date_one_argument(c, pkg):
+    """SC-A09: `date()` with one argument parses nothing, a literal or a variable."""
+    iso = "\"2026-08-12T06:00:00Z\""
+
+    def read_as_date(name, setup):
+        errors, fqn = _procedure(c, pkg, name, setup + "\nreturn d.toEpochMilli()")
+        return (None, "does not compile: %s" % errors) if errors else _run(c, fqn)
+
+    millis, why = read_as_date("probeDateControl", "var s = %s\nvar d = toDate(s)" % iso)
+    if why or not millis:
+        return UNDECIDED, "the control, `toDate(s)`, gave no date: %s" % (why or millis)
+    literal = read_as_date("probeDateLiteral", "var d = date(%s)" % iso)
+    variable = read_as_date("probeDateVariable", "var s = %s\nvar d = date(s)" % iso)
+    # Reported, not judged: a date passed through unchanged parses nothing either.
+    held = read_as_date("probeDateOfDate", "var n = now()\nvar d = date(n)")
+    empty = read_as_date("probeDateEmpty", "var d = date()")
+    said = "; ".join("%s: %s" % (form, reason or "a date, %r" % (result,))
+                     for form, (result, reason) in (("date(\"...\")", literal),
+                                                    ("date(aString)", variable),
+                                                    ("date(aDate)", held), ("date()", empty)))
+    if literal[1] and variable[1]:
+        return HOLDS, said
+    return FAILS, said
+
+
 PROBES = [("DM-07", probe_short_circuit), ("PS-07", probe_sleep),
           ("PS-07", probe_remove_head), ("PS-03", probe_random),
           ("DF-02", probe_where_ternary),
           ("DF-08", probe_replace_regex), ("DF-08", probe_replace_brace),
-          ("PS-01", probe_rule_name_dot), ("NR-19", probe_topic_event)]
+          ("PS-01", probe_rule_name_dot), ("NR-19", probe_topic_event),
+          ("SC-A09", probe_date_one_argument)]
 
 
 def clean(c, pkg):

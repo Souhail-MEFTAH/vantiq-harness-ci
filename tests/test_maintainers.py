@@ -242,6 +242,48 @@ def test_each_probe_reads_the_platform_the_right_way_round():
         assert probe(Answers(result), "com.scratch")[0] == verdict, (probe.__name__, result)
 
 
+def test_the_date_probe_tells_a_parser_from_a_mistake():
+    """Its verdict decides what `date-call` may flag, so each form is read on its own."""
+    import probes
+    millis = 1786514400000
+    string = VantiqError("-> 400: No signature of method: java.lang.String.toEpochMilli()")
+
+    class ByProcedure(object):
+        def __init__(self, errors=None, **answers):
+            self.errors, self.answers = errors or {}, answers
+
+        def raw(self, *_a, **_kw):
+            return 200, {}
+
+        def vail_errors(self, _package):
+            return self.errors
+
+        def execute(self, fqn):
+            answer = self.answers.get(fqn.rsplit(".", 1)[1], string)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    def verdict(**kw):
+        return probes.probe_date_one_argument(ByProcedure(**kw), "com.scratch")
+
+    assert verdict(probeDateControl=millis)[0] == probes.HOLDS
+    assert "java.lang.String" in verdict(probeDateControl=millis)[1]
+    # A string came back a date, so `date(x)` is a parser and flagging it would be wrong.
+    assert verdict(probeDateControl=millis, probeDateVariable=millis)[0] == probes.FAILS
+    assert verdict(probeDateControl=millis, probeDateLiteral=millis)[0] == probes.FAILS
+    # A date passed through is reported, and parses nothing.
+    passed = verdict(probeDateControl=millis, probeDateOfDate=millis)
+    assert passed[0] == probes.HOLDS and "date(aDate): a date" in passed[1]
+    # Nothing can be concluded if the control cannot read a date either.
+    assert verdict()[0] == probes.UNDECIDED
+    assert verdict(probeDateControl=None)[0] == probes.UNDECIDED
+    # The platform refusing the form settles it just as well.
+    refused = verdict(probeDateControl=millis,
+                      errors={"procedures/com.scratch.probeDateVariable": ["no such signature"]})
+    assert refused[0] == probes.HOLDS and "date(aString): does not compile" in refused[1]
+
+
 def test_the_install_check_stops_cleanly_when_the_server_does_not_answer(monkeypatch):
     import install_check
     monkeypatch.setattr(install_check, "connect", _Unavailable)

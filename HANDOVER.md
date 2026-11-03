@@ -32,8 +32,10 @@ placeholder forms and is not listed above.
 - **`maintainers/probes.py`.** Written and tested here, but the shared test
   namespace was held by another session's lock throughout, and the tool does
   not break a lock. Until it runs, DM-07 and PS-07 stay recorded as unverified
-  conventions, and the DF-08 probe of `replace("{", ...)` - a call one shipped
-  asset makes - is undecided.
+  conventions, the DF-08 probe of `replace("{", ...)` - a call one shipped
+  asset makes - is undecided, and `date-call` stays limited to `date()` and
+  `date("...")`, because what `date(x)` does with any other single argument is
+  unobserved and undocumented (SC-A09).
 - **`maintainers/install_check.py`.** Needs an author namespace and a consumer
   namespace connected to the same catalog. Run it once against such a pair
   before moving it into `vq.py asset`.

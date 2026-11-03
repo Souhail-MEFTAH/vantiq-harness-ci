@@ -39,7 +39,7 @@ distribution.
     neither checks nor conventions.
 - `maintainers/probes.py` settles a learning nobody watched happen, by the
   smallest experiment that decides it, in a scratch package it deletes. It
-  carries probes for DM-07, PS-07, PS-03, DF-02, DF-08, PS-01 and NR-19.
+  carries probes for DM-07, PS-07, PS-03, DF-02, DF-08, PS-01, NR-19 and SC-A09.
 - `maintainers/install_check.py`: publish an assembly, install it in a consumer
   namespace, and require every visible `healthCheck` to answer
   `healthy: true`. It refuses an author namespace, and a platform whose install

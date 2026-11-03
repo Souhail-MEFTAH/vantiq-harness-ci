@@ -94,5 +94,6 @@ invisible to it before, and `hook_trial.py` in a real session. All passed.
   only run against a fake server. It needs an author and a consumer namespace connected
   to the same catalog.
 - **`maintainers/probes.py`** has not yet run. Until it does, DM-07 and PS-07 stay
-  recorded as unverified.
+  recorded as unverified, and `date-call` flags only `date()` and `date("...")`,
+  because nobody has seen what `date(x)` does with any other single argument.
 - **The runtime behaviour of your agents.** The harness does not check it.
