@@ -6,10 +6,10 @@ What building on Vantiq through VIA has taught, each entry with the evidence tha
 |---|---|
 | recorded learnings | 239 |
 | enforced by a check | 104 |
-| convention only, cannot be checked | 89 |
+| convention only, cannot be checked | 88 |
 | operations: deployment, connectors, backups, tools | 45 |
 | not yet triaged | 0 |
-| disproved by later evidence | 1 |
+| disproved by later evidence | 2 |
 
 Every row has an id, and every id is an entry in `learnings/`, where its evidence and provenance are. Some titles claim more than the evidence bore out; [Corrections](#corrections) lists them, and [Recorded more than once](#recorded-more-than-once) groups the findings several sources reached independently.
 
@@ -177,7 +177,6 @@ These cannot be detected statically. They belong in the scaffold, in review, or 
 | DF-23 | A collision test that skipped same-node pairs hid a collision | a test that skips a case hides it |
 | DF-24 | An expiry rendered with a function that measures the past | an expiry is time until, not time since |
 | DM-02 | A VAIL `SELECT count = count()` returns a one-row list, never a bare integer | a SELECT of count() is a one-row list |
-| DM-07 | "VAIL does not guarantee short-circuit evaluation of `\|\|`" - asserted in shipped code, never… | unverified: maintainers/probes.py settles it |
 | DM-09 | `Context` propagates unchanged into a called service procedure | a called procedure sees its caller's Context |
 | DM-10 | Service state variables on the deployed instance are plain typed properties set by direct… | confirm the version before using Concurrent.* |
 | DM-11 | A scheduled (timed-event) procedure that throws does nothing, silently - and uninitialized service… | initialise service state; wrap the tick in try/catch |
@@ -219,7 +218,7 @@ These cannot be detected statically. They belong in the scaffold, in review, or 
 | NR-52 | `Context.serverUri()` came back without a trailing slash on one deployment | normalise serverUri() before joining a path to it |
 | NR-54 | Deleting a resource in the git export before deleting it in the namespace brings it back on the… | delete in the namespace before deleting in the export |
 | PS-06 | `createProcedure`/`createRule` built-in lint: `single-quotes-invalid` and `var-scoping-in-if` are… | the platform lint gate has known false positives |
-| PS-07 | `no sleep()`, `no array.remove(0)` in VAIL | unverified: maintainers/probes.py settles it |
+| PS-07 | `no sleep()`, `no array.remove(0)` in VAIL | poll with a bounded loop; rebuild an array rather than `remove(0)`, which removes nothing |
 | PS-12 | A rule cannot `PUBLISH` to a service OUTBOUND event; `PUBLISH ... TO SERVICE EVENT` is inbound-only | fan out on a Topic, not an outbound service event |
 | PS-17 | Deleting/fetching a record by resource id requires the Mongo `_id`, not your `naturalKey` | address records by _id, not your natural key |
 | PS-18 | This namespace has no data-generator Source implementation type | no data-generator sourceimpl; fake the feed |
@@ -287,9 +286,11 @@ Entries whose claim the evidence did not bear out, in whole or in part. They kee
 | id | Learning | | What the evidence showed |
 |---|---|---|---|
 | DM-03 | VAIL's lambda operator is `=>`, not `->` | disproved | The failing call was to `updateAndGet`, which did not exist on that instance (DM-10); the arrow was never tested on its own, and `->` closures compile in shipping code. SC-18's parse error is `sort()` refusing any closure, not the arrow. |
+| DM-07 | "VAIL does not guarantee short-circuit evaluation of `\|\|`" - asserted in shipped code… | disproved | Probed: with `x` null, `x == null \|\| x.trim()` and `x != null && x.trim()` both stopped before `x.trim()`. A null guard either way is safe. |
 | DM-10 | Service state variables on the deployed instance are plain typed properties set by direct… | in part | Version-dependent: `updateAndGet` runs in another namespace (SC-39), so confirm the version rather than avoiding the API outright. |
 | NC-02 | `PUBLIC` (and presumably `PRIVATE`) as a procedure visibility modifier is a hard parse… | in part | `PUBLIC` fails, isolated cleanly, and is enforced. `PRIVATE` is valid: 820 uses in shipping code. |
 | PS-05 | VAIL reserved words (`rule`, `state`) are rejected as variable/parameter names and lint… | in part | `rule` is reserved, and is enforced (SC-A02). `state` is not: it is used 70 times in working code across two demos. |
+| PS-07 | `no sleep()`, `no array.remove(0)` in VAIL | in part | Probed: `sleep()` does not compile. `array.remove(0)` is not rejected; it runs and removes nothing, so the head stays. |
 
 ## Recorded more than once
 

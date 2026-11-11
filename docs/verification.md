@@ -83,16 +83,32 @@ anyone can run against their own namespace: `live_check.py` read-only and with
 `--write`, which also showed `health` reading a broken procedure in no service,
 invisible to it before, and `hook_trial.py` in a real session. All passed.
 
+**2026-11-11, 1.45.0-SNAPSHOT, commit df21f4c.** `maintainers/probes.py` settled
+learnings that nobody had watched happen, each by the smallest experiment that
+decides it, in a scratch package that was deleted afterwards and confirmed empty:
+
+- DM-07 is disproved: with `x` null, `x == null || x.trim()` and
+  `x != null && x.trim()` both stopped before `x.trim()`;
+- PS-07 holds in part: `sleep()` does not compile, but `array.remove(0)` is not
+  rejected. It runs and removes nothing;
+- SC-A09 holds for every single argument: a string, literal or variable, came back
+  the String, a date came back a `java.lang.Class`, and `date()` came back null,
+  against a `toDate()` control that gave a date. `date-call` now flags all of them;
+- PS-03, DF-02, PS-01 and DF-08 hold as recorded: a bare `random()` throws when it
+  runs, a `?:` in a WHERE saves clean and fails generation when called, a dotted
+  rule name is a parse error, and `replace()` reads its first argument as a regex,
+  so `replace("{", ...)` throws.
+
 ## Not yet verified
 
-- **A GA build.** Every result above is on a 1.45 pre-release. On 2026-11-03 the same
-  host was running a newer build, commit 44b7ab0, and these checks have not been re-run
-  on it.
+- **A GA build.** Every result above is on a 1.45 pre-release. The probes ran on
+  commit df21f4c, a newer build than the other checks ran on, and those have not been
+  re-run on it.
 - **The `AR-` entries** are one pre-release build on one host, and several are defects
   expected to change.
 - **`maintainers/install_check.py`,** the publish, install and `healthCheck` gate, has
   only run against a fake server. It needs an author and a consumer namespace connected
   to the same catalog.
-- **`maintainers/probes.py`** has not yet run. Until it does, DM-07 and PS-07 stay
-  recorded as unverified.
+- **NR-19,** which `topic-new-value` enforces. Its probe's rule recorded nothing within
+  20 s, so whether a topic event carries `newValue` is still unobserved.
 - **The runtime behaviour of your agents.** The harness does not check it.

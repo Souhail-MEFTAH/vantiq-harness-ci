@@ -19,8 +19,10 @@ distribution.
 - Three lint rules for traps that compile clean and fail at runtime on 1.45:
   unqualified system resource names inside a package, `null` fields written into
   an MCP server definition, and nested private procedure calls.
-- Every learning is triaged. Two that nobody watched happen, DM-07 and PS-07,
-  are filed as conventions until `maintainers/probes.py` has run. Each was
+- Every learning is triaged. Two that nobody watched happen were settled by
+  `maintainers/probes.py`: DM-07 is disproved, because `||` and `&&` both
+  short-circuit, and PS-07 holds in part, because `array.remove(0)` is not
+  rejected but removes nothing. Each was
   checked against 2,123 `.vail` files and 293 exported rules from the demos and
   assets, and a check was added only where shipping code never does what it
   flags:
@@ -40,6 +42,7 @@ distribution.
 - `maintainers/probes.py` settles a learning nobody watched happen, by the
   smallest experiment that decides it, in a scratch package it deletes. It
   carries probes for DM-07, PS-07, PS-03, DF-02, DF-08, PS-01, NR-19 and SC-A09.
+  Its first run decided every one but NR-19, and left nothing behind.
 - `maintainers/install_check.py`: publish an assembly, install it in a consumer
   namespace, and require every visible `healthCheck` to answer
   `healthy: true`. It refuses an author namespace, and a platform whose install
@@ -141,6 +144,8 @@ distribution.
   back a date (SC-A09). It counts
   arguments so that a comma or a bracket inside a string or a nested call cannot
   hide one: `date("August 12, 2026")` went unreported.
+- `NOTES.md` escaped a `|` only in titles. One in any other cell, such as the
+  `||` DM-07's correction quotes, split the table row.
 - Piped on Windows, output is cp1252, and a command printing server text
   outside it - a compile error quoting a `✓` - crashed with UnicodeEncodeError.
   Such characters are written as escapes.

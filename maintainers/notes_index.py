@@ -227,7 +227,7 @@ POOLED_COVERAGE = {
     "DF-21":  ("convention", "an agent must not repeat an identical message"),
     "DF-23":  ("convention", "a test that skips a case hides it"),
     "DF-24":  ("convention", "an expiry is time until, not time since"),
-    "DM-07":  ("convention", "unverified: maintainers/probes.py settles it"),
+    "DM-07":  ("disproved", ""),
     "DM-09":  ("convention", "a called procedure sees its caller's Context"),
     "DM-12":  ("convention", "resolve people by preferredUsername(); key on system.users._id"),
     "DM-13":  ("convention", "no account can be deactivated from VAIL"),
@@ -249,7 +249,8 @@ POOLED_COVERAGE = {
     "NR-47":  ("convention", "write the Procedure component's shape by hand"),
     "NR-52":  ("convention", "normalise serverUri() before joining a path to it"),
     "NR-54":  ("convention", "delete in the namespace before deleting in the export"),
-    "PS-07":  ("convention", "unverified: maintainers/probes.py settles it"),
+    "PS-07":  ("convention", "poll with a bounded loop; rebuild an array rather than "
+                             "`remove(0)`, which removes nothing"),
     "PS-19":  ("convention", "set rulesSuppressed: false on a type a rule or screen watches"),
     "PS-24":  ("convention", "the A2A checkbox creates an LLM and an empty secret; "
                              "configure both"),
@@ -375,14 +376,21 @@ def cell(title, limit, table):
 # Entries whose claim the evidence did not bear out, in whole or in part. They
 # keep their ids - rules and other entries cite them - and NOTES.md says what
 # the evidence showed, so nobody reads a title the harness knows to be wrong as
-# a fact. Each was found the same way: a rule written from the entry fired on
-# working code, or a sweep counted the construct in code that ships.
+# a fact. Each was found one of three ways: a rule written from the entry fired
+# on working code, a sweep counted the construct in code that ships, or a probe
+# in maintainers/probes.py watched the platform do otherwise.
 CORRECTIONS = {
     "DM-03": ("disproved",
               "The failing call was to `updateAndGet`, which did not exist on that "
               "instance (DM-10); the arrow was never tested on its own, and `->` "
               "closures compile in shipping code. SC-18's parse error is `sort()` "
               "refusing any closure, not the arrow."),
+    "DM-07": ("disproved",
+              "Probed: with `x` null, `x == null || x.trim()` and `x != null && "
+              "x.trim()` both stopped before `x.trim()`. A null guard either way is safe."),
+    "PS-07": ("in part",
+              "Probed: `sleep()` does not compile. `array.remove(0)` is not rejected; "
+              "it runs and removes nothing, so the head stays."),
     "PS-05": ("in part",
               "`rule` is reserved, and is enforced (SC-A02). `state` is not: it is "
               "used 70 times in working code across two demos."),
@@ -429,6 +437,10 @@ def render():
     def key(row):
         return id_key(row[1])
 
+    def free(text):
+        """Any other table cell: a `|` in it, even in code, would end the cell."""
+        return text.replace("|", "\\|")
+
     disproved = sorted((r for r in rows if r[3] == "disproved"), key=key)
     enforced = sorted((r for r in rows if r[3] and r[3] not in NOT_ENFORCED), key=key)
     convention = sorted((r for r in rows if r[3] == "convention"), key=key)
@@ -470,14 +482,14 @@ def render():
     out.append("| id | Learning | Layer | Check |\n|---|---|---|---|\n")
     for _f, ident, title, where, what in enforced:
         out.append("| %s | %s | `%s` | `%s` |\n"
-                   % (ident, cell(title, 100, True), where, what))
+                   % (ident, cell(title, 100, True), where, free(what)))
 
     out.append("\n## Convention only\n\n")
     out.append("These cannot be detected statically. They belong in the scaffold, "
                "in review, or in a comment next to the code they govern.\n\n")
     out.append("| id | Learning | What to do |\n|---|---|---|\n")
     for _f, ident, title, _w, what in convention:
-        out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), what))
+        out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), free(what)))
 
     out.append("\n## Operations\n\n")
     out.append("How the platform behaves when it is deployed, connected, backed up "
@@ -486,7 +498,7 @@ def render():
                "either can. Read these before doing the thing they name.\n\n")
     out.append("| id | Learning | Area |\n|---|---|---|\n")
     for _f, ident, title, _w, what in operations:
-        out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), what))
+        out.append("| %s | %s | %s |\n" % (ident, cell(title, 100, True), free(what)))
 
     if untriaged:
         out.append("\n## Not yet triaged\n\n")
@@ -504,7 +516,7 @@ def render():
     for ident in sorted(CORRECTIONS, key=id_key):
         status, showed = CORRECTIONS[ident]
         out.append("| %s | %s | %s | %s |\n"
-                   % (ident, cell(titles[ident], 90, True), status, showed))
+                   % (ident, cell(titles[ident], 90, True), status, free(showed)))
 
     out.append("\n## Recorded more than once\n\n")
     out.append("The same finding, reached by more than one source. Across sources "

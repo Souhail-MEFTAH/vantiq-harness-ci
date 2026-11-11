@@ -147,7 +147,7 @@ code. The entries come from Vantiq's flagship demo builds, from developers who r
 [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) over their own Claude Code history,
 and from publishing reusable assets on 1.45.
 
-Of the 239 recorded behaviours, 104 have a check, 89 are conventions no static check
+Of the 239 recorded behaviours, 104 have a check, 88 are conventions no static check
 can see, and 45 are about operating the platform rather than building on it. Most of
 what `NOTES.md` records is not something a linter can catch, so it is worth reading
 in its own right.
@@ -158,7 +158,9 @@ Rules cite the incidents that earned them. Each is tested on the real failure an
 the near-miss it must stay quiet for, and swept against some two thousand files of
 shipping code it was not written for. Each fix is undone on a copy to prove a test
 then fails. The hooks, `push` and `ops` have run against a real namespace, and the
-hooks inside real Claude Code sessions. [Verification](docs/verification.md) gives
+hooks inside real Claude Code sessions. Learnings that nobody had watched happen
+were settled there by experiment, and one turned out false.
+[Verification](docs/verification.md) gives
 the record, dated and by build, and says what has not been verified.
 
 ## Limitations

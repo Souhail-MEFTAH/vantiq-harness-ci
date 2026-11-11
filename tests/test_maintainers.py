@@ -567,6 +567,22 @@ def test_the_claims_audit_lists_every_learning_exactly_once():
     assert sorted(listed) == sorted(ids)
 
 
+def test_every_notes_md_table_row_has_its_headers_cells():
+    """DM-07's correction quotes `||`, and an unescaped pipe splits a cell."""
+    text, _counts = notes_index.render()
+    width, short = None, []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            width = None
+            continue
+        cells = len(re.findall(r"(?<!\\)\|", line)) - 1
+        if width is None:
+            width = cells
+        elif cells != width:
+            short.append(line[:80])
+    assert not short, short
+
+
 def test_notes_md_is_regenerated():
     text, _counts = notes_index.render()
     with io.open(os.path.join(ROOT, "NOTES.md"), encoding="utf-8") as fh:

@@ -291,6 +291,8 @@ CATALOGUE = {
         ("the README's quote drifts from the hook's words", "README.md",
          "vantiq-harness: the VIA upsert reported success, and it does not compile.",
          "vantiq-harness: the VIA upsert said so, and it does not compile."),
+        ("a pipe in a NOTES.md cell splits it", "maintainers/notes_index.py",
+         '        return text.replace("|", "\\\\|")\n', "        return text\n"),
         ("the probes crash when the server does not answer", "maintainers/probes.py",
          '        raise SystemExit("stopping before any write: %s" % exc)', "        raise"),
         ("a failed clean-up hides what the probes wrote", "maintainers/probes.py",

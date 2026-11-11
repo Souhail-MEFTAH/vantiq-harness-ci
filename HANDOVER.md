@@ -29,11 +29,12 @@ placeholder forms and is not listed above.
 
 ## Not yet run against a real namespace
 
-- **`maintainers/probes.py`.** Written and tested here, but the shared test
-  namespace was held by another session's lock throughout, and the tool does
-  not break a lock. Until it runs, DM-07 and PS-07 stay recorded as unverified
-  conventions, and the DF-08 probe of `replace("{", ...)` - a call one shipped
-  asset makes - is undecided.
+- **The NR-19 probe in `maintainers/probes.py`.** Every other probe ran on
+  2026-11-11 and decided its entry ([docs/verification.md](docs/verification.md)).
+  This one's rule recorded nothing within 20 s, so `topic-new-value` still
+  rests on a session summary. Before running it again, have it read the rule's
+  compile state, so that a rule that never fired is told apart from one that
+  fired and failed.
 - **`maintainers/install_check.py`.** Needs an author namespace and a consumer
   namespace connected to the same catalog. Run it once against such a pair
   before moving it into `vq.py asset`.
