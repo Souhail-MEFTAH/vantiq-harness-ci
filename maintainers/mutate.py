@@ -287,7 +287,7 @@ CATALOGUE = {
         ("a README link points at a page that moved", "README.md",
          "[Command reference](docs/commands.md) |", "[Command reference](docs/gone.md) |"),
         ("a command falls out of the README", "README.md",
-         "| `selftest` | Run every assertion the harness carries. | nothing |\n", ""),
+         "| `selftest` | Runs every assertion the harness carries. | nothing |\n", ""),
         ("the README's quote drifts from the hook's words", "README.md",
          "vantiq-harness: the VIA upsert reported success, and it does not compile.",
          "vantiq-harness: the VIA upsert said so, and it does not compile."),

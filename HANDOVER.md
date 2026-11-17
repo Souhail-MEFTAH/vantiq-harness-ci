@@ -42,9 +42,9 @@ placeholder forms and is not listed above.
 ## Decisions
 
 - **History.** The branch is the earlier history plus this release's
-  commits. Twelve of the earlier commits are authored with a personal
-  address. Import the history as it is, rewrite those authors, or squash the
-  release into one initial commit.
+  commits. Every commit on it, the twelve earlier ones and all of this
+  release's, is authored with a personal address. Import the history as it is,
+  rewrite those authors, or squash the release into one initial commit.
 - **Licence.** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file, as
   decided for this release. It needs Vantiq's legal sign-off.
 - **Version.** `vantiq_harness/__init__.py` says `1.0.0.dev0`, the `CHANGELOG.md`

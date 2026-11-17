@@ -87,7 +87,9 @@ distribution.
   need it, with real output. The reference moved to `docs/`: the hooks, the
   commands and their `--json` documents, and how the harness is verified. A
   `package` copy carries them. Tests hold the links, the command tables, the
-  README's counts and its quoted hook message to what is true.
+  README's counts and its quoted hook message to what is true. It reads as plain
+  speech now, in whole sentences, and says what each failure looks like when it
+  happens; what it claims did not change.
 - **License:** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file. Every
   copy the harness makes carries both.
 - **Layout:** the modules live in the `vantiq_harness` package, and a vendored
