@@ -200,9 +200,8 @@ record, build by build, including what hasn't been verified yet.
   [what the hooks cannot check](docs/hooks.md#what-the-hooks-cannot-check).
 - **`asset` doesn't install anything.** It shows that the things known to break an
   install aren't there, which isn't the same as showing the install works. The gate
-  that would show it, [`maintainers/install_check.py`](maintainers/install_check.py),
-  writes to two namespaces and hasn't yet run against a real pair, so it isn't part
-  of `vq.py`.
+  that would show it, `maintainers/install_check.py` in the repository, writes to two
+  namespaces and hasn't yet run against a real pair, so it isn't part of `vq.py`.
 - **`ops` measures; it doesn't tune.** Which levers to pull is a judgement call.
 - **The 1.45 entries (`AR-`) come from one pre-release build on one host,** and
   several of them are defects that are expected to change.

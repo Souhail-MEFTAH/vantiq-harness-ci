@@ -140,6 +140,12 @@ distribution.
 
 ### Fixed
 
+- A `package` copy, the one made to hand to someone without git, had dead links:
+  the README sends its reader to the changelog, `CONTRIBUTING.md` and
+  `EXTRACT-LEARNINGS.md`, and the copy carried none of them. It does now, with the
+  code of conduct `CONTRIBUTING.md` links to. The self-test said a copy carried
+  what its README links to, and checked four named files; it now follows every
+  link in every document of a copy.
 - `date-call` reported `date("...")` twice, because blanking the string made it
   look like an empty `date()` as well, and fired on an example in a comment. It
   now flags any single argument, not only a string literal: probed, none came

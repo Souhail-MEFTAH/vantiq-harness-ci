@@ -7,6 +7,29 @@ import os
 import sys
 
 
+def _dead_links(root):
+    """(dead, checked): the relative Markdown links under `root`, and those whose
+    target is not there. Code spans and fences hold examples, not links."""
+    import re
+    dead, checked = [], 0
+    for folder, _dirs, files in os.walk(root):
+        for fn in files:
+            if not fn.endswith(".md"):
+                continue
+            path = os.path.join(folder, fn)
+            text = io.open(path, encoding="utf-8").read()
+            prose = re.sub(r"`[^`\n]*`", "", re.sub(r"(?ms)^```.*?^```", "", text))
+            for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", prose):
+                target = target.partition("#")[0]
+                if not target or re.match(r"[a-z]+:", target):
+                    continue
+                checked += 1
+                if not os.path.exists(os.path.normpath(os.path.join(folder, target))):
+                    dead.append("%s -> %s" % (os.path.relpath(path, root).replace(os.sep, "/"),
+                                              target))
+    return dead, checked
+
+
 def copy_cases():
     """What a copy of the harness contains, and what it must not.
 
@@ -58,6 +81,10 @@ def copy_cases():
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   universal_newlines=True)
         survived = os.path.exists(os.path.join(vendored, "vantiq_harness", "cli.py"))
+        # Every link, not a list of files: the list named four, while the README
+        # linked to four more that a copy did not carry.
+        dead, checked = _dead_links(pkg)
+        from_checkout = os.path.isdir(os.path.join(vq.ROOT, "docs"))
         return [
             ("a `package` copy carries LICENSE and NOTICE",
              all(os.path.exists(os.path.join(pkg, f)) for f in ("LICENSE", "NOTICE"))),
@@ -71,11 +98,9 @@ def copy_cases():
              reinstalled),
             ("`package` never deletes in a directory it does not own",
              io.open(os.path.join(pkg, "client.py"), encoding="utf-8").read() == "# theirs"),
-            ("a `package` copy from a checkout carries the documents its README links to",
-             not os.path.isdir(os.path.join(vq.ROOT, "docs"))
-             or all(os.path.exists(os.path.join(pkg, *f)) for f in (
-                 ("docs", "commands.md"), ("docs", "hooks.md"),
-                 ("docs", "verification.md"), ("SECURITY.md",)))),
+            ("a `package` copy from a checkout has no dead link in its documents (%d checked%s)"
+             % (checked, "; dead: " + ", ".join(dead[:3]) if dead else ""),
+             not from_checkout or (checked > 0 and not dead)),
             ("the vendored copy runs on its own (%s)" % run.stdout.strip()[:40],
              run.returncode == 0 and run.stdout.startswith("vantiq-harness ")),
             ("`package` refuses to copy into itself, and deletes nothing",

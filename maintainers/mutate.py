@@ -209,6 +209,9 @@ CATALOGUE = {
         ("a package copy leaves the documents behind", CLI,
          '    docs = os.path.join(ROOT, "docs")\n    if os.path.isdir(docs):\n',
          '    docs = os.path.join(ROOT, "docs")\n    if False:\n'),
+        ("a package copy leaves out a document its README links to", CLI,
+         '               "CODE_OF_CONDUCT.md", "EXTRACT-LEARNINGS.md"):',
+         '               "CODE_OF_CONDUCT.md"):'),
         ("date(x) is flagged only for a literal", "vantiq_harness/lint.py",
          "        if not _one_argument_at_most(code, m.end()):\n",
          '        if not _one_argument_at_most(code, m.end())'

@@ -602,7 +602,10 @@ def cmd_package(dest: str) -> int:
     """
     import shutil
     copied, _removed = _copy_harness(dest)
-    for fn in ("README.md", "SECURITY.md"):
+    # The README links to each of these, and CONTRIBUTING to the last two. A
+    # copy without them had dead links, for a reader with nothing else to open.
+    for fn in ("README.md", "SECURITY.md", "CHANGELOG.md", "CONTRIBUTING.md",
+               "CODE_OF_CONDUCT.md", "EXTRACT-LEARNINGS.md"):
         src = os.path.join(ROOT, fn)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(dest, fn))
