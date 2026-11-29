@@ -42,9 +42,18 @@ placeholder forms and is not listed above.
 ## Decisions
 
 - **History.** The branch is the earlier history plus this release's
-  commits. Every commit on it, the twelve earlier ones and all of this
-  release's, is authored with a personal address. Import the history as it is,
-  rewrite those authors, or squash the release into one initial commit.
+  commits, rewritten on 2026-11-29 so that no commit carries a learnings file.
+  Every commit on it is authored with a personal address. Import the history
+  as it is, rewrite those authors, or squash the release into one initial
+  commit.
+- **The learnings stay inside Vantiq.** They were pooled inside the company, so
+  they are gitignored, no copy of the harness carries them, and `NOTES.md` ships
+  only the 104 entries a check enforces. The maintainers keep the files: hand
+  them to engineering directly, not through a repository. Two things to settle
+  before any public release: `maintainers/notes_index.py` gives every id, the
+  unenforced ones included, a short label (`POOLED_COVERAGE`, `CORRECTIONS`,
+  `SAME_AS`), and `docs/verification.md` and `CHANGELOG.md` say what the probes
+  found for a few unenforced entries. Decide whether those stay.
 - **Licence.** Apache-2.0, copyright Vantiq, Inc., with a `NOTICE` file, as
   decided for this release. It needs Vantiq's legal sign-off.
 - **Version.** `vantiq_harness/__init__.py` says `1.0.0.dev0`, the `CHANGELOG.md`
@@ -53,8 +62,8 @@ placeholder forms and is not listed above.
   final.
 - **Support.** The README invites issues and says nothing about what support Vantiq
   offers. Say so in its status line if the answer is anything but best effort.
-- **PyPI** is a non-goal for now: `NOTES.md` and `learnings/` sit beside the
-  package, not in it, and a vendored copy needs them.
+- **PyPI** is a non-goal for now: `NOTES.md` sits beside the
+  package, not in it, and a vendored copy needs it.
 
 ## Before the first release is tagged
 

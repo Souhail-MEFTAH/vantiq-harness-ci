@@ -3,9 +3,17 @@ __pycache__/
 
 # mine_sessions.py output. It is a redacted pile of candidates drawn from your
 # own Claude Code transcripts, and redacted is not the same as safe to publish:
-# it cannot recognise a customer. Keep it local, file the finished
-# VANTIQ-LEARNINGS-<you>.md in learnings/ instead.
+# it cannot recognise a customer. Keep it local, and send the finished
+# VANTIQ-LEARNINGS-<you>.md to the maintainers instead.
 candidates.md
+
+# The learnings. They were pooled inside the company, from developers' own
+# Claude Code histories and the demo builds, and stay with the harness's
+# maintainers and Vantiq engineering: never committed, never in a copy.
+# NOTES.md, which ships, lists the ones a check enforces; learnings/INDEX.md,
+# generated beside them, indexes them all.
+learnings/*
+!learnings/README.md
 
 # Python and tool caches
 .pytest_cache/

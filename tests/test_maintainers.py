@@ -14,6 +14,8 @@ import re
 import sys
 import urllib.parse
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "maintainers"))
 
@@ -24,6 +26,15 @@ import mutate  # noqa: E402
 import notes_index  # noqa: E402
 
 from vantiq_harness.client import VantiqError  # noqa: E402
+
+# The learnings files are gitignored: they were pooled inside the company and
+# stay with the maintainers and Vantiq engineering. A checkout without them -
+# CI, or anyone else's - skips what reads them. NOTES.md, which ships, is
+# checked either way.
+HAVE_LEARNINGS = (os.path.isdir(notes_index.POOLED_DIR)
+                  and bool(notes_index.collect_pooled()))
+needs_learnings = pytest.mark.skipif(
+    not HAVE_LEARNINGS, reason="the learnings are not in this checkout; they are not distributed")
 
 # Built at run time so this file never contains a token-shaped literal, which
 # test_no_credential_shaped_string_in_the_repository would rightly flag.
@@ -357,9 +368,19 @@ def test_every_relative_link_in_the_documentation_resolves():
     assert not broken, broken
 
 
+def _notes_counts():
+    """The totals at the top of NOTES.md, which ships, so this runs without the
+    learnings."""
+    text = _read("NOTES.md")
+    labels = ("recorded learnings", "enforced by a check",
+              "convention only, cannot be checked",
+              "operations: deployment, connectors, backups, tools")
+    return tuple(int(re.search(r"(?m)^\| %s \| (\d+) \|$" % re.escape(label), text).group(1))
+                 for label in labels)
+
+
 def test_the_readme_states_the_counts_notes_md_does():
-    _text, counts = notes_index.render()
-    recorded, enforced, convention, operations = counts[:4]
+    recorded, enforced, convention, operations = _notes_counts()
     readme = " ".join(_read("README.md").split())
     said = re.search(r"Of the (\d+) recorded behaviours, (\d+) have a check, (\d+) are "
                      r"conventions[^,]*, and (\d+) are about operating", readme)
@@ -522,6 +543,7 @@ def test_the_install_check_refuses_to_run_without_write():
     assert "--write" in said
 
 
+@needs_learnings
 def test_every_learning_id_is_unique_and_citable():
     rows = notes_index.collect_pooled()
     ids = [r[1] for r in rows]
@@ -531,6 +553,7 @@ def test_every_learning_id_is_unique_and_citable():
     assert not bad, bad
 
 
+@needs_learnings
 def test_coverage_names_only_learnings_that_exist():
     ids = set(r[1] for r in notes_index.collect_pooled())
     orphans = sorted(k for k in notes_index.POOLED_COVERAGE if k not in ids)
@@ -547,6 +570,7 @@ def test_every_coverage_entry_names_a_layer_or_says_why_not():
     assert not odd, odd
 
 
+@needs_learnings
 def test_corrections_and_groups_name_real_entries():
     ids = set(r[1] for r in notes_index.collect_pooled())
     corrected = set(notes_index.CORRECTIONS)
@@ -560,6 +584,7 @@ def test_corrections_and_groups_name_real_entries():
     assert set(disproved) <= corrected, sorted(set(disproved) - corrected)
 
 
+@needs_learnings
 def test_the_claims_audit_lists_every_learning_exactly_once():
     ids = [r[1] for r in notes_index.collect_pooled()]
     text = claims_audit.render(claims_audit.audit())
@@ -567,9 +592,8 @@ def test_the_claims_audit_lists_every_learning_exactly_once():
     assert sorted(listed) == sorted(ids)
 
 
-def test_every_notes_md_table_row_has_its_headers_cells():
-    """DM-07's correction quotes `||`, and an unescaped pipe splits a cell."""
-    text, _counts = notes_index.render()
+def _ragged_rows(text):
+    """Table rows with more or fewer cells than their header: an unescaped pipe."""
     width, short = None, []
     for line in text.splitlines():
         if not line.startswith("|"):
@@ -580,14 +604,51 @@ def test_every_notes_md_table_row_has_its_headers_cells():
             width = cells
         elif cells != width:
             short.append(line[:80])
-    assert not short, short
+    return short
 
 
+def test_every_notes_md_table_row_has_its_headers_cells():
+    assert not _ragged_rows(_read("NOTES.md"))
+
+
+@needs_learnings
+def test_every_index_table_row_has_its_headers_cells():
+    """DM-07's correction quotes `||`, and an unescaped pipe splits a cell."""
+    assert not _ragged_rows(notes_index.render_full())
+
+
+@needs_learnings
 def test_notes_md_is_regenerated():
     text, _counts = notes_index.render()
     with io.open(os.path.join(ROOT, "NOTES.md"), encoding="utf-8") as fh:
         shipped = fh.read().replace("\r\n", "\n")
     assert text == shipped, "NOTES.md is stale: run python maintainers/notes_index.py"
+
+
+def test_notes_md_ships_only_what_the_checks_enforce():
+    """The learnings were pooled inside the company and are not distributed.
+    NOTES.md ships, in the repository and in every copy, so it carries the
+    entries a check enforces, which the rules already say, and nothing else."""
+    text = _read("NOTES.md")
+    headings = re.findall(r"(?m)^## (.+)$", text)
+    assert headings and headings[0] == "Enforced by a check", headings
+    assert set(headings) <= {"Enforced by a check", "Corrections"}, headings
+    assert "VANTIQ-LEARNINGS-" not in text and "learnings/" not in text
+
+
+def test_no_learnings_file_is_tracked():
+    """They stay with the maintainers: gitignored, so a commit cannot carry one."""
+    if not os.path.isdir(os.path.join(ROOT, ".git")):
+        pytest.skip("not a git checkout")
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(("git",) + args, cwd=ROOT, stdout=subprocess.PIPE,
+                              universal_newlines=True)
+    tracked = git("ls-files", "learnings").stdout.split()
+    assert tracked == ["learnings/README.md"], tracked
+    for name in ("learnings/VANTIQ-LEARNINGS-ZZ.md", "learnings/INDEX.md"):
+        assert git("check-ignore", "-q", name).returncode == 0, "%s is not ignored" % name
 
 
 def _repository_files(root):

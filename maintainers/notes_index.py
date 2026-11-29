@@ -1,11 +1,15 @@
 # Copyright 2026 Vantiq, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""Build NOTES.md: every recorded learning, and what in the harness enforces it.
+"""Build NOTES.md, and the full index of every recorded learning.
 
 Every entry lives in `learnings/VANTIQ-LEARNINGS-<prefix>.md`, where its
-evidence is, and NOTES.md indexes them all by id. A learning added to any of
-those files shows up on the next run as not yet triaged, instead of being
-silently forgotten; that list existing is the point.
+evidence is. Those files were pooled inside the company and are not
+distributed: they are gitignored, and stay with the maintainers and Vantiq
+engineering. So this writes two files. `learnings/INDEX.md`, beside them, indexes
+every entry by id and says what enforces it; a learning added to any file shows
+up there as not yet triaged, instead of being silently forgotten. `NOTES.md`,
+which ships, lists only the entries a check enforces: what a finding's
+`[note ID]` points at, and what the rules already say.
 
 POOLED_COVERAGE is the only hand-maintained part, and it is deliberately honest:
 most learnings are NOT enforceable, and saying so is more useful than implying
@@ -427,9 +431,24 @@ SAME_AS = [
 NOT_ENFORCED = ("convention", "operations", "disproved")
 
 
-def render():
-    """(NOTES.md text, (recorded, enforced, convention, operations, untriaged,
-    disproved))."""
+def _free(text):
+    """Any table cell but a title: a `|` in it, even in code, would end the cell."""
+    return text.replace("|", "\\|")
+
+
+def _summary(rows, enforced, convention, operations, untriaged, disproved):
+    return ("| | total |\n|---|---|\n"
+            "| recorded learnings | %d |\n"
+            "| enforced by a check | %d |\n"
+            "| convention only, cannot be checked | %d |\n"
+            "| operations: deployment, connectors, backups, tools | %d |\n"
+            "| not yet triaged | %d |\n"
+            "| disproved by later evidence | %d |\n"
+            % (len(rows), len(enforced), len(convention), len(operations),
+               len(untriaged), len(disproved)))
+
+
+def _groups():
     rows = collect_pooled()
     if not rows:
         raise SystemExit("no learnings files in %s" % POOLED_DIR)
@@ -437,35 +456,89 @@ def render():
     def key(row):
         return id_key(row[1])
 
-    def free(text):
-        """Any other table cell: a `|` in it, even in code, would end the cell."""
-        return text.replace("|", "\\|")
+    return (rows,
+            sorted((r for r in rows if r[3] and r[3] not in NOT_ENFORCED), key=key),
+            sorted((r for r in rows if r[3] == "convention"), key=key),
+            sorted((r for r in rows if r[3] == "operations"), key=key),
+            sorted((r for r in rows if not r[3]), key=key),
+            sorted((r for r in rows if r[3] == "disproved"), key=key))
 
-    disproved = sorted((r for r in rows if r[3] == "disproved"), key=key)
-    enforced = sorted((r for r in rows if r[3] and r[3] not in NOT_ENFORCED), key=key)
-    convention = sorted((r for r in rows if r[3] == "convention"), key=key)
-    operations = sorted((r for r in rows if r[3] == "operations"), key=key)
-    untriaged = sorted((r for r in rows if not r[3]), key=key)
-    files = sorted(set(r[0] for r in rows), key=lambda f: id_key(f + "-00"))
 
+def _enforced_table(enforced):
+    out = ["\n## Enforced by a check\n\n",
+           "| id | Learning | Layer | Check |\n|---|---|---|---|\n"]
+    for _f, ident, title, where, what in enforced:
+        out.append("| %s | %s | `%s` | `%s` |\n"
+                   % (ident, cell(title, 100, True), where, _free(what)))
+    return out
+
+
+def _corrections(ids, titles):
+    out = ["\n## Corrections\n\n",
+           "Entries whose claim the evidence did not bear out, in whole or in "
+           "part. They keep their ids, because rules and other entries cite "
+           "them. Read this before trusting the title.\n\n",
+           "| id | Learning | | What the evidence showed |\n|---|---|---|---|\n"]
+    for ident in sorted(ids, key=id_key):
+        status, showed = CORRECTIONS[ident]
+        out.append("| %s | %s | %s | %s |\n"
+                   % (ident, cell(titles[ident], 90, True), status, _free(showed)))
+    return out
+
+
+def render():
+    """(NOTES.md text, (recorded, enforced, convention, operations, untriaged,
+    disproved)).
+
+    NOTES.md is what ships: in the repository and in every copy of the harness.
+    It lists only the entries a check enforces, which is what a finding's
+    `[note ID]` needs and what the rules already say. The learnings themselves,
+    and the conventions and operations no check can see, were pooled inside the
+    company and stay out of the repository; render_full() indexes those, for
+    the maintainers.
+    """
+    rows, enforced, convention, operations, untriaged, disproved = _groups()
+    titles = dict((r[1], r[2]) for r in rows)
+    enforced_ids = set(r[1] for r in enforced)
     out = []
     # Blank lines around every block. GitHub renders a table that sits directly
     # under a paragraph, but that is GitHub being lenient; other Markdown
     # renderers need the blank line.
     out.append("# Recorded platform behaviours\n\n")
-    out.append("What building on Vantiq through VIA has taught, each entry with the "
-               "evidence that earned it. Generated by `maintainers/notes_index.py` "
-               "from `learnings/`. Do not edit by hand: correct or add the entry in "
-               "its learnings file and re-run.\n\n")
-    out.append("| | total |\n|---|---|\n")
-    out.append("| recorded learnings | %d |\n" % len(rows))
-    out.append("| enforced by a check | %d |\n" % len(enforced))
-    out.append("| convention only, cannot be checked | %d |\n" % len(convention))
-    out.append("| operations: deployment, connectors, backups, tools | %d |\n"
-               % len(operations))
-    out.append("| not yet triaged | %d |\n" % len(untriaged))
-    out.append("| disproved by later evidence | %d |\n" % len(disproved))
-    out.append("\nEvery row has an id, and every id is an entry in `learnings/`, "
+    out.append("The platform behaviours the harness's checks enforce, under the id a "
+               "finding prints: `[note SC-A01]` beside a finding is the row `SC-A01` "
+               "below. Generated by `maintainers/notes_index.py`. Do not edit by "
+               "hand.\n\n")
+    out.append(_summary(rows, enforced, convention, operations, untriaged, disproved))
+    out.append("\nThis file lists the %d a check enforces. The learnings themselves, "
+               "with their evidence and where each came from, and the conventions "
+               "and operations no check can see, stay with the harness's maintainers "
+               "and Vantiq engineering: they were pooled inside the company, and are "
+               "not distributed.\n" % len(enforced))
+    out.extend(_enforced_table(enforced))
+    corrected = [i for i in CORRECTIONS if i in enforced_ids]
+    if corrected:
+        out.extend(_corrections(corrected, titles))
+    return "".join(out), (len(rows), len(enforced), len(convention), len(operations),
+                          len(untriaged), len(disproved))
+
+
+def render_full():
+    """The whole index, for `learnings/INDEX.md`, which stays with the learnings."""
+    rows, enforced, convention, operations, untriaged, disproved = _groups()
+    free = _free
+    files = sorted(set(r[0] for r in rows), key=lambda f: id_key(f + "-00"))
+
+    out = []
+    out.append("# Recorded platform behaviours: the full index\n\n")
+    out.append("Every recorded learning, each with the evidence that earned it in its "
+               "file here. For the maintainers and Vantiq engineering: like the "
+               "learnings, this index is not distributed, and `../NOTES.md` ships "
+               "only the entries a check enforces. Generated by "
+               "`maintainers/notes_index.py`. Do not edit by hand: correct or add the "
+               "entry in its learnings file and re-run.\n\n")
+    out.append(_summary(rows, enforced, convention, operations, untriaged, disproved))
+    out.append("\nEvery row has an id, and every id is an entry in a file here, "
                "where its evidence and provenance are. Some titles claim more than "
                "the evidence bore out; [Corrections](#corrections) lists them, and "
                "[Recorded more than once](#recorded-more-than-once) groups the "
@@ -474,15 +547,11 @@ def render():
     enforced_ids = set(r[1] for r in enforced)
     for f in files:
         mine = [r for r in rows if r[0] == f]
-        out.append("| [`%s-`](learnings/VANTIQ-LEARNINGS-%s.md) | %s | %d | %d |\n"
+        out.append("| [`%s-`](VANTIQ-LEARNINGS-%s.md) | %s | %d | %d |\n"
                    % (f, f, SOURCE.get(f, CONTRIBUTED), len(mine),
                       sum(1 for r in mine if r[1] in enforced_ids)))
 
-    out.append("\n## Enforced by a check\n\n")
-    out.append("| id | Learning | Layer | Check |\n|---|---|---|---|\n")
-    for _f, ident, title, where, what in enforced:
-        out.append("| %s | %s | `%s` | `%s` |\n"
-                   % (ident, cell(title, 100, True), where, free(what)))
+    out.extend(_enforced_table(enforced))
 
     out.append("\n## Convention only\n\n")
     out.append("These cannot be detected statically. They belong in the scaffold, "
@@ -508,15 +577,7 @@ def render():
             out.append("- %s %s\n" % (ident, cell(title, 110, False)))
 
     titles = dict((r[1], r[2]) for r in rows)
-    out.append("\n## Corrections\n\n")
-    out.append("Entries whose claim the evidence did not bear out, in whole or in "
-               "part. They keep their ids, because rules and other entries cite "
-               "them. Read this before trusting the title.\n\n")
-    out.append("| id | Learning | | What the evidence showed |\n|---|---|---|---|\n")
-    for ident in sorted(CORRECTIONS, key=id_key):
-        status, showed = CORRECTIONS[ident]
-        out.append("| %s | %s | %s | %s |\n"
-                   % (ident, cell(titles[ident], 90, True), status, free(showed)))
+    out.extend(_corrections(list(CORRECTIONS), titles))
 
     out.append("\n## Recorded more than once\n\n")
     out.append("The same finding, reached by more than one source. Across sources "
@@ -524,15 +585,17 @@ def render():
     for ids, finding in SAME_AS:
         out.append("- %s: %s\n" % (", ".join(ids), finding))
 
-    return "".join(out), (len(rows), len(enforced), len(convention), len(operations),
-                          len(untriaged), len(disproved))
+    return "".join(out)
 
 
 def build():
-    """Write NOTES.md. Returns the counts render() does."""
+    """Write NOTES.md, and the full index beside the learnings. Returns the
+    counts render() does."""
     text, counts = render()
     io.open(os.path.join(REPO, "NOTES.md"), "w", encoding="utf-8",
             newline="\n").write(text)
+    io.open(os.path.join(POOLED_DIR, "INDEX.md"), "w", encoding="utf-8",
+            newline="\n").write(render_full())
     return counts
 
 

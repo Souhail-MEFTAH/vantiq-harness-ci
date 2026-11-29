@@ -36,28 +36,35 @@ python -m pytest
 | `vantiq_harness/` | Everything that ships into a project: the checks, the hooks, the client, and the self-test. |
 | `maintainers/` | Tools for people working on the harness: `notes_index.py` regenerates `NOTES.md`, `mine_sessions.py` drafts learnings from a Claude Code history, and `claims_audit.py` writes a review of every learning's evidence. None of them ships into a project. |
 | `tests/` | pytest: every self-test group, plus the maintainer tools and repository-wide checks. |
-| `learnings/` | The recorded platform behaviours, one file per source. |
+| `learnings/` | Only its `README.md` is in the repository. The recorded learnings, one file per source, were pooled inside the company and stay with the maintainers and Vantiq engineering: they are gitignored, and no copy of the harness carries them. |
 | `docs/` | The reference the README links to: the hooks, the commands, and how the harness is verified. When you change what a command prints or a hook does, change these too. |
 
-`NOTES.md` is generated. Never edit it by hand:
+`NOTES.md` is generated, from the learnings, so only a maintainer who has them
+can regenerate it. Never edit it by hand:
 
 ```bash
 python maintainers/notes_index.py
 ```
 
-CI fails if it is out of date.
+That also writes `learnings/INDEX.md`, the full index, which stays beside the
+learnings. CI has no learnings, so it can't tell whether `NOTES.md` is current;
+it checks that `NOTES.md` lists only what the checks enforce, and that every id a
+rule cites is in it. Tests that read the learnings run on a maintainer's machine.
 
 ## Adding a learning
 
 Run the prompt in [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) over your own
-Claude Code history, then open a pull request adding the file it produces to
-`learnings/`. Your entries appear in `NOTES.md` as untriaged once it is
-regenerated, which is the honest default: most learnings are not checkable.
-Triage files each one in `POOLED_COVERAGE` (`maintainers/notes_index.py`): the
-check that enforces it, `convention` for what no check can see, or
-`operations` for running the platform rather than building on it.
+Claude Code history, then send the file it produces to the maintainers. Don't
+open a pull request with it or attach it to an issue: learnings stay inside
+Vantiq, with the maintainers and engineering, and are never committed. A
+maintainer adds it to their `learnings/`, where its entries show up in
+`learnings/INDEX.md` as untriaged, which is the honest default: most learnings
+are not checkable. Triage files each one in `POOLED_COVERAGE`
+(`maintainers/notes_index.py`): the check that enforces it, `convention` for
+what no check can see, or `operations` for running the platform rather than
+building on it.
 
-Before you open the pull request, check two things:
+Before you send it, check two things:
 
 - **Every entry carries evidence**: the platform's error text, or the failing
   code beside the fixed code. An entry its author could not point at is marked
@@ -65,8 +72,7 @@ Before you open the pull request, check two things:
 - **It contains nothing private.** No customer names, no namespace names, no
   hostnames other than public Vantiq ones, and no credentials. The scrubber in
   `maintainers/mine_sessions.py` catches credentials and cannot recognise a
-  customer, so a reviewer re-reads every entry before merging. CI also scans the
-  whole repository for credential-shaped strings.
+  customer, so a maintainer re-reads every entry before pooling it.
 
 ## Adding a rule
 
@@ -121,8 +127,8 @@ code that is there.
 
 - `python vq.py selftest` passes, and so do `python -m pytest`, `ruff check .`
   and `mypy` (the package is typed, the self-test aside; keep it so).
-- `NOTES.md` is regenerated if anything in `learnings/` or the coverage map
-  changed.
+- `NOTES.md` is regenerated if the coverage map changed, by a maintainer who has
+  the learnings. No learnings file is in the diff; they are gitignored.
 - New behaviour has tests that fail without it.
 - No credential, customer name or namespace name anywhere in the diff.
 

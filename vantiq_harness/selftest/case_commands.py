@@ -55,6 +55,10 @@ def copy_cases():
         # what a flat-layout copy left behind
         for stale in ("client.py", "lint.py", "hooks.py"):
             io.open(os.path.join(vendored, stale), "w", encoding="utf-8").write("# old")
+        # what a copy carried before the learnings stopped being distributed
+        os.makedirs(os.path.join(vendored, "learnings"))
+        io.open(os.path.join(vendored, "learnings", "VANTIQ-LEARNINGS-XX.md"), "w",
+                encoding="utf-8").write("# old")
         with contextlib.redirect_stdout(io.StringIO()):
             vq.cmd_package(pkg)
             vq.cmd_install(proj)
@@ -94,6 +98,11 @@ def copy_cases():
              % (", ".join(top) or "none"), top == ["vq.py"]),
             ("an upgrade removes what a flat-layout copy left behind",
              not os.path.exists(os.path.join(vendored, "client.py"))),
+            # The learnings were pooled inside the company; no copy carries them.
+            ("a `package` copy carries no learnings",
+             not os.path.exists(os.path.join(pkg, "learnings"))),
+            ("an upgrade takes out the learnings an older copy carried",
+             not os.path.exists(os.path.join(vendored, "learnings"))),
             ("an upgrade installs over a previous copy whose folder is read-only",
              reinstalled),
             ("`package` never deletes in a directory it does not own",

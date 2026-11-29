@@ -209,6 +209,14 @@ CATALOGUE = {
         ("a package copy leaves the documents behind", CLI,
          '    docs = os.path.join(ROOT, "docs")\n    if os.path.isdir(docs):\n',
          '    docs = os.path.join(ROOT, "docs")\n    if False:\n'),
+        ("a copy carries the learnings, which are not distributed", CLI,
+         "    # No learnings/: those were pooled inside the company and stay with the\n",
+         '    shutil.copytree(os.path.join(ROOT, "learnings"), os.path.join(dest, "learnings"),'
+         " dirs_exist_ok=True)\n"
+         "    # No learnings/: those were pooled inside the company and stay with the\n"),
+        ("an upgrade leaves the learnings an older copy carried", CLI,
+         '        old = os.path.join(dest, "learnings")\n        if os.path.isdir(old):\n',
+         '        old = os.path.join(dest, "learnings")\n        if False:\n'),
         ("a package copy leaves out a document its README links to", CLI,
          '               "CODE_OF_CONDUCT.md", "EXTRACT-LEARNINGS.md"):',
          '               "CODE_OF_CONDUCT.md"):'),
@@ -295,7 +303,7 @@ CATALOGUE = {
          "vantiq-harness: the VIA upsert reported success, and it does not compile.",
          "vantiq-harness: the VIA upsert said so, and it does not compile."),
         ("a pipe in a NOTES.md cell splits it", "maintainers/notes_index.py",
-         '        return text.replace("|", "\\\\|")\n', "        return text\n"),
+         '    return text.replace("|", "\\\\|")\n', "    return text\n"),
         ("the probes crash when the server does not answer", "maintainers/probes.py",
          '        raise SystemExit("stopping before any write: %s" % exc)', "        raise"),
         ("a failed clean-up hides what the probes wrote", "maintainers/probes.py",

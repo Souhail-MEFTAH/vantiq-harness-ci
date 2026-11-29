@@ -1,7 +1,15 @@
 # Recorded learnings
 
-Every learning the harness knows, one file per source, each entry under an id
-that `../NOTES.md` indexes and that the rules cite. Most files were produced
+**Only this file is in the repository.** The learnings were pooled inside the
+company, so they stay with the harness's maintainers and Vantiq engineering:
+the files below are gitignored, never committed, and no copy of the harness
+carries them. Hand them over directly, never through the repository or an
+issue. `../NOTES.md`, which ships, lists the entries a check enforces, under the
+ids the rules cite. `INDEX.md`, which `maintainers/notes_index.py` writes here
+beside the files, indexes them all.
+
+On a maintainer's machine this folder holds every learning the harness knows,
+one file per source, each entry under an id. Most files were produced
 independently by running the prompt in `../EXTRACT-LEARNINGS.md` over one
 developer's own Claude Code history. Nobody reconciled them; the shape is fixed
 so they merge without anyone having to.
@@ -19,8 +27,8 @@ so they merge without anyone having to.
 Three files were not produced that way, and each says so at the top:
 
 - `SC` and `DF` are the platform notes and the defect log kept while building two
-  of Vantiq's flagship demos, published with people's names, deployment names
-  and credentials removed. Each entry is the original note under its id, not the
+  of Vantiq's flagship demos, pooled with people's names, deployment names and
+  credentials removed. Each entry is the original note under its id, not the
   field format below.
 - `AR` was pooled from a test that published five reusable assets through a
   catalog on a 1.45 pre-release build. Its ids keep that test's own letters: `B`
@@ -28,15 +36,15 @@ Three files were not produced that way, and each says so at the top:
   notes, `S` for an asset standard that exists because of one of them.
 
 Files are named for the id prefix their entries use rather than for their
-author. That is deliberate for a public repository: the people who wrote these
-agreed to pool them inside the company, not to have their name attached to a
-defect log on the open internet. If an author would rather be credited, put the
-name back.
+author. That is deliberate: the people who wrote these agreed to pool them
+inside the company, and that is as far as they go. If an author would rather be
+credited, put the name back.
 
-`../NOTES.md` indexes all of them by id and says which are enforced, which are
-convention, and which nobody has triaged. It is regenerated with
-`python maintainers/notes_index.py` whenever a file here changes, and CI fails if
-it is out of date.
+`INDEX.md` indexes all of them by id and says which are enforced, which are
+convention, and which nobody has triaged; `../NOTES.md` carries the enforced
+ones. Regenerate both with `python maintainers/notes_index.py` whenever a file
+here changes. CI has no learnings, so it can't tell whether they're current:
+regenerate before you commit.
 
 ## Reading an entry
 
@@ -67,12 +75,12 @@ took long.
 
 ## Adding yours
 
-Open a pull request adding `VANTIQ-LEARNINGS-<initials>.md` to this directory.
-Entries appear in `NOTES.md` as untriaged until someone maps the id in
-`POOLED_COVERAGE`, which is the honest default — most learnings are not
-checkable, and about a third of these have been.
+Send `VANTIQ-LEARNINGS-<initials>.md` to the maintainers, never in a pull
+request. A maintainer puts it in this folder, where its entries appear in
+`INDEX.md` as untriaged until someone maps the id in `POOLED_COVERAGE`, which is
+the honest default: most learnings are not checkable, and about a third of these
+have been.
 
-This repository is public: no customer names, no namespace names, no
-credentials, and the file named by your initials. `maintainers/mine_sessions.py` redacts
-credentials and cannot recognise a customer, so a reviewer re-reads every entry
-before merging.
+No customer names, no namespace names, no credentials, and the file named by
+your initials. `maintainers/mine_sessions.py` redacts credentials and cannot
+recognise a customer, so a maintainer re-reads every entry before pooling it.

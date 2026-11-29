@@ -10,7 +10,9 @@ it, so it becomes a recorded learning and, where it can be checked, a rule.
 python maintainers/mine_sessions.py --out candidates.md
 ```
 
-Run this first, from the folder you cloned this repository into. It walks your
+Run this first, from a checkout of the harness repository: a packaged copy of
+the harness doesn't include `maintainers/`, so ask the maintainers for access if
+that's what you have. It walks your
 Claude Code history and produces a redacted pile of candidates, and it prints a
 census of the credentials sitting in your transcripts. On the machine it was
 built against that census read: 3,701 Vantiq tokens across 92 transcripts, 63
@@ -19,19 +21,18 @@ census. Rotate anything live.** The report the script writes is redacted; your
 transcripts are not.
 
 Then paste the prompt below into Claude Code in the same directory. Expect twenty
-to forty minutes. Then open a pull request against this repository adding your
-file to `learnings/`. It is merged into `NOTES.md`, which is where the lint rules
-come from, so an entry you get right becomes a check that saves the next person
-the same afternoon.
+to forty minutes. Then send the file to the harness's maintainers. Don't commit
+it, open a pull request with it, or post it anywhere else: learnings stay inside
+Vantiq, with the maintainers and engineering. A maintainer pools it with the
+others, which is where the lint rules come from, so an entry you get right
+becomes a check that saves the next person the same afternoon.
 
-**This repository is public.** Name the file by a two-letter prefix, the way the
-ids inside it already are (`VANTIQ-LEARNINGS-AB.md`), and treat section 4 of the
-prompt as the publishing bar it is. A reviewer re-reads every entry for customer,
-namespace and credential leakage before merging, and will send a file back
-rather than scrub it for you. Do not edit `NOTES.md` in your pull request; it is
-regenerated on merge. Contributions are accepted under the repository's
-Apache-2.0 license, so opening the pull request is agreeing to that; see
-`CONTRIBUTING.md`.
+Name the file by a two-letter prefix, the way the ids inside it already are
+(`VANTIQ-LEARNINGS-AB.md`), and treat section 4 of the prompt as a hard bar. The
+learnings stay inside the company, but they're read by people who were never in
+your sessions, and a customer's name has no business in them. A maintainer
+re-reads every entry for customer, namespace and credential leakage before
+pooling it, and will send a file back rather than scrub it for you.
 
 Re-run every month or two with `--since <date>`.
 
@@ -93,7 +94,7 @@ needs at least one of these, quoted from the source:
 If you cannot produce one, mark the entry unverified or drop it. Do not
 reconstruct an error message from memory of how they usually look. Do not
 generalise one namespace's quirk into a platform rule. Do not smooth over a gap
-to make an entry read better. These files are published in a public repository
+to make an entry read better. These files are pooled with other developers'
 and an unverified entry will be believed. A short honest file beats a long confident
 one, and I will not be disappointed by a thin result.
 
@@ -114,7 +115,8 @@ It cannot recognise a customer. Before a line reaches the output file:
   - If a credential slipped past the redaction, cut it to <REDACTED> and tell me
     which file it was in so the pattern can be added.
 
-The file will be published in a public repository. Write it that way.
+The file will be read across the company by people who were never in these
+sessions. Write it that way.
 
 
 ## 5. Output format

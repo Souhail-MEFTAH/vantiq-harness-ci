@@ -51,8 +51,8 @@ real project, and each one looked fine at the time:
   then the install fails in the consumer's namespace, where the author can't look.
   `asset` catches it.
 
-Those are the headline cases. [`NOTES.md`](NOTES.md) has the rest, each with the
-evidence behind it.
+Those are the headline cases. [`NOTES.md`](NOTES.md) lists every behaviour the
+checks enforce.
 
 ## Quick start
 
@@ -163,17 +163,19 @@ rule:
       return inside an if block at procedure level; VAIL falls through it. Rewrite as if/else with one trailing return.
 ```
 
-[`NOTES.md`](NOTES.md) lists every recorded behaviour by id, and says what, if
-anything, enforces it. Each id leads to an entry in [`learnings/`](learnings/) with
-its evidence: the platform's own error text, or the failing code next to the fixed
-code. The entries come from Vantiq's flagship demo builds, from developers who ran
+[`NOTES.md`](NOTES.md) lists, by id, every behaviour a check enforces, and the
+check that does. Behind each id is a recorded learning with its evidence: the
+platform's own error text, or the failing code next to the fixed code. The
+learnings come from Vantiq's flagship demo builds, from developers who ran
 [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) over their own Claude Code history,
-and from publishing reusable assets on 1.45.
+and from publishing reusable assets on 1.45. They were pooled inside the company,
+so they stay with the harness's maintainers and Vantiq engineering, and don't
+ship with it.
 
 Of the 239 recorded behaviours, 104 have a check, 88 are conventions no static check
 can see, and 45 are about operating the platform rather than building on it. In other
-words, most of what `NOTES.md` records isn't something a linter could catch, which
-is why it's worth reading on its own.
+words, most of what's been learned about building on Vantiq isn't something a linter
+could catch, which is why a clean check is where verifying starts, not where it ends.
 
 ## How it's verified
 
@@ -226,8 +228,8 @@ credential, see [`SECURITY.md`](SECURITY.md).
 | [The hooks](docs/hooks.md) | What they do and can't check, what they cost, and how to diagnose them or switch them off. |
 | [Command reference](docs/commands.md) | Every command, flag and exit status, and the `--json` output. |
 | [Verification](docs/verification.md) | How the rules are kept honest, what has run against a real namespace, and what hasn't. |
-| [`NOTES.md`](NOTES.md) | Every recorded platform behaviour, and what enforces it. |
-| [`learnings/`](learnings/README.md) | The evidence behind each entry, and how to read one. |
+| [`NOTES.md`](NOTES.md) | Every platform behaviour the checks enforce, by the id a finding prints. |
+| [`EXTRACT-LEARNINGS.md`](EXTRACT-LEARNINGS.md) | How to turn your own sessions into learnings, and where to send them. |
 | [`CHANGELOG.md`](CHANGELOG.md) | What has changed. |
 
 ## Contributing

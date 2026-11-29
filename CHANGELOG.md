@@ -48,9 +48,6 @@ distribution.
   `healthy: true`. It refuses an author namespace, and a platform whose install
   or publish signature has changed from the one it was written against. Tested
   against a fake server only so far.
-- The 1.45 learnings (`AR-`), and the demo-series learnings (`SC-`, `DF-`) that
-  until now were cited but not published. Every id `NOTES.md` lists now resolves
-  to an entry in `learnings/`.
 - Tests for `push`, the one command that writes, which had none; tests for the
   maintainer tools; CI on Linux, macOS and Windows across every supported Python
   version, plus a repository-wide credential scan and a check that `NOTES.md` is
@@ -83,6 +80,16 @@ distribution.
 
 ### Changed
 
+- **The learnings stay inside Vantiq.** They were pooled inside the company,
+  and earlier versions carried them in the repository and in every copy of the
+  harness. Now they are gitignored and kept by the maintainers and Vantiq
+  engineering; `install` and `package` leave them out, and an upgrade removes
+  the copy an older version put in a project. `NOTES.md` lists only the 104
+  entries a check enforces, under the ids the rules cite, and the full index is
+  generated beside the learnings, for the maintainers. A learning is sent to
+  the maintainers instead of being opened as a pull request. Tests that read
+  the learnings skip without them, as in CI; new ones check that `NOTES.md`
+  carries only what the checks enforce and that no learnings file is tracked.
 - **Documentation:** the README is now what a new reader needs, in the order they
   need it, with real output. The reference moved to `docs/`: the hooks, the
   commands and their `--json` documents, and how the harness is verified. A
@@ -111,7 +118,7 @@ distribution.
 - `ruff` enforces its standard rule set in CI, not errors only.
 - Maintainer tools moved to `maintainers/`; `NOTES.md` is generated from
   `learnings/` alone.
-- `NOTES.md` gains a **Corrections** section for the four entries whose titles
+- The index of learnings gains a **Corrections** section for the four entries whose titles
   claim more than the evidence bore out, and a **Recorded more than once**
   section grouping the findings that several sources reached independently.
   DM-03 was listed as an untriaged learning although the harness had recorded

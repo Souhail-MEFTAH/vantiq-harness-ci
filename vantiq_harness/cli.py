@@ -352,6 +352,15 @@ def _copy_harness(dest: str, clean_legacy: bool = False) -> Tuple[int, int]:
             if os.path.isfile(path):
                 os.remove(path)
                 removed += 1
+        # Copies used to carry learnings/. Those were pooled inside the company
+        # and are no longer distributed, so an upgrade takes them back out.
+        old = os.path.join(dest, "learnings")
+        if os.path.isdir(old):
+            removed += sum(len(files) for _dir, _sub, files in os.walk(old))
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(old, onexc=_force_remove)
+            else:
+                shutil.rmtree(old, onerror=_force_remove)
     target = os.path.join(dest, "vantiq_harness")
     if os.path.isdir(target):
         if sys.version_info >= (3, 12):
@@ -365,14 +374,9 @@ def _copy_harness(dest: str, clean_legacy: bool = False) -> Tuple[int, int]:
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(dest, fn))
             copied += 1
-    learnings = os.path.join(ROOT, "learnings")
-    if os.path.isdir(learnings):
-        out = os.path.join(dest, "learnings")
-        os.makedirs(out, exist_ok=True)
-        for fn in sorted(os.listdir(learnings)):
-            if fn.endswith(".md"):
-                shutil.copy2(os.path.join(learnings, fn), os.path.join(out, fn))
-                copied += 1
+    # No learnings/: those were pooled inside the company and stay with the
+    # maintainers. NOTES.md, which a copy does carry, lists what the checks
+    # enforce, which is what a finding's note points at.
     return copied, removed
 
 
@@ -405,10 +409,10 @@ Hooks in `.claude/settings.local.json` read back every VIA write of VAIL as it
 happens, and check that this session's writes still compile before it ends. When
 one reports a compile error, fix the error. Do not work around the hook.
 
-`tools/vharness/NOTES.md` records %(behaviours)s, each with the error
-text that earned it. Read it before debugging something that "should work":
-most of them are not things a linter can catch, and roughly two thirds have no
-check at all.
+`tools/vharness/NOTES.md` lists %(behaviours)s the checks enforce, under the
+id each finding prints, so a finding can be looked up. Most of what goes wrong
+on Vantiq is not something a linter can catch, so a clean check is not the end
+of verifying.
 
 **The one thing to carry into any Vantiq work:** a write through VIA succeeds and
 the thing can still be broken, somewhere else or later. A clean push does not
@@ -420,14 +424,15 @@ Verify by read-back and by execution, never by a status code.
 
 
 def _behaviour_count() -> Optional[int]:
-    """How many behaviours NOTES.md actually records, so the text cannot drift."""
+    """How many behaviours NOTES.md lists, those a check enforces, so the text
+    cannot drift."""
     notes = os.path.join(ROOT, "NOTES.md")
     if not os.path.exists(notes):
         return None
     import io as _io
     import re as _re
     text = _io.open(notes, encoding="utf-8", errors="replace").read()
-    m = _re.search(r"^\| recorded learnings \|(.+)\|\s*$", text, _re.M)
+    m = _re.search(r"^\| enforced by a check \|(.+)\|\s*$", text, _re.M)
     if not m:
         return None
     cells = [c.strip() for c in m.group(1).split("|") if c.strip().isdigit()]
@@ -458,7 +463,7 @@ def cmd_init(project: str, no_hooks: bool = False) -> int:
     section = CLAUDE_SECTION % {
         "begin": MARK_BEGIN, "end": MARK_END,
         "behaviours": ("%d platform behaviours" % count) if count
-        else "the platform behaviours this harness knows"}
+        else "the platform behaviours"}
 
     path = os.path.join(project, "CLAUDE.md")
     existing = ""
