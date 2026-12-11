@@ -8,7 +8,6 @@ empty.
 
 | Where | What goes there |
 |---|---|
-| `README.md`, the `git clone <repository-url>` line | The repository's final URL. |
 | `.github/ISSUE_TEMPLATE/config.yml` | `contact_links`: one to `EXTRACT-LEARNINGS.md`, for proposing a learning, and one to `SECURITY.md`, for a vulnerability. Both need absolute URLs, so they wait for the final location. |
 | `CODE_OF_CONDUCT.md`, the `<!-- Vantiq: add the enforcement contact ... -->` comment | The address conduct reports go to. |
 
@@ -58,10 +57,9 @@ placeholder forms and is not listed above.
   decided for this release. It needs Vantiq's legal sign-off.
 - **Version.** `vantiq_harness/__init__.py` says `1.0.0.dev0`, the `CHANGELOG.md`
   section is `[Unreleased]`, and the README's status line says pre-release. Set all
-  three when the release is cut, and add a CI badge once the repository's URL is
-  final.
-- **Support.** The README invites issues and says nothing about what support Vantiq
-  offers. Say so in its status line if the answer is anything but best effort.
+  three when the release is cut.
+- **Support.** The README's status line says support is best effort, through
+  GitHub issues. Change it if Vantiq offers more.
 - **PyPI** is a non-goal for now: `NOTES.md` sits beside the
   package, not in it, and a vendored copy needs it.
 

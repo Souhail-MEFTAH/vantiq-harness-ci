@@ -1,5 +1,7 @@
 # Vantiq Harness
 
+[![CI](https://github.com/Souhail-MEFTAH/vantiq-harness-ci/actions/workflows/ci.yml/badge.svg)](https://github.com/Souhail-MEFTAH/vantiq-harness-ci/actions/workflows/ci.yml)
+
 The Vantiq Harness checks the work [Claude Code](https://claude.com/claude-code) does
 when it builds on Vantiq through **Vantiq VIA**, the platform's MCP server.
 
@@ -23,6 +25,8 @@ vantiq-harness: the VIA upsert reported success, and it does not compile.
 ```
 
 - **Status:** pre-release. The [changelog](CHANGELOG.md) says what has changed.
+  Support is best effort, through
+  [GitHub issues](https://github.com/Souhail-MEFTAH/vantiq-harness-ci/issues).
 - **You'll need** Python 3.10 or later, and Claude Code connected to VIA. The harness
   uses only the standard library, so there's nothing to `pip install`.
 - **Tested on** Python 3.10 to 3.14, on Linux, macOS and Windows. The live checks have
@@ -63,7 +67,7 @@ connection is set up: a project `.mcp.json` works, and so does one added with
 uses the same token, so there's nothing else to configure.
 
 ```bash
-git clone <repository-url> vantiq-harness
+git clone https://github.com/Souhail-MEFTAH/vantiq-harness-ci.git vantiq-harness
 python vantiq-harness/vq.py init /path/to/my-project
 cd /path/to/my-project
 claude
@@ -151,7 +155,8 @@ JSON field.
 Projects built through VIA usually have no local VAIL, so by default `check` lints
 what's deployed. On a healthy project, expect a handful of findings. **If you get
 hundreds, that's a bug in the harness, not a verdict on your namespace,** and we'd
-like to hear about it: please open an issue.
+like to hear about it: please
+[open an issue](https://github.com/Souhail-MEFTAH/vantiq-harness-ci/issues).
 
 ## Recorded platform behaviours
 
