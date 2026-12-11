@@ -16,8 +16,6 @@ placeholder forms and is not listed above.
 
 ## Repository settings
 
-- **Private vulnerability reporting.** `SECURITY.md` tells reporters to use
-  *Security → Report a vulnerability*; it has to be switched on.
 - **Required checks.** Every job of the `ci` workflow, on the default branch.
 - **The `live` workflow** needs a namespace set aside for it, the secret
   `VANTIQ_TOKEN` (an access token for that namespace) and the variable
